@@ -26,22 +26,6 @@ from db.models.report import AlignmentReport, AlignmentGapRecord
 from db.repositories.course_repository import CourseRepository
 from db.session import get_db
 from services.workflow_service import workflow_service
-from api.v1.routes.courses import _assert_course_access
-from db.models.generated_content import AgentRun
-
-async def _content_access(content_id, user, db):
-    item = await db.get(GeneratedContentRecord, content_id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="Content not found.")
-    await _assert_course_access(item.course_id, user, db)
-    return item
-
-async def _run_access(run_id, user, db):
-    run = await db.get(AgentRun, run_id)
-    if run is None:
-        raise HTTPException(status_code=404, detail="Run not found.")
-    await _assert_course_access(run.course_id, user, db)
-    return run
 
 runs_router     = APIRouter()
 reports_router  = APIRouter()
@@ -57,7 +41,7 @@ logger = logging.getLogger(__name__)
 async def start_audit(
     course_id: UUID,
     user: CurrentUser  = Depends(get_current_user),
-    db:   AsyncSession = Depends(get_db, scope="function"),
+    db:   AsyncSession = Depends(get_db),
 ):
     """
     Initiate a full alignment audit workflow for a course.
@@ -71,10 +55,6 @@ async def start_audit(
     if not await repo.user_can_access(course_id, UUID(user.id), user.roles):
         raise HTTPException(status_code=403, detail="Access denied.")
 
-    from services.admission import admit_audit
-    await admit_audit(course_id,db)
-    from services.course_model import extract_course_model
-    await extract_course_model(course_id, db)
     run_id = await workflow_service.start_run(
         course_id=str(course_id),
         initiated_by=str(user.id),
@@ -88,24 +68,30 @@ async def start_audit(
 async def get_run_status(
     run_id: UUID,
     user:   CurrentUser  = Depends(get_current_user),
-    db:     AsyncSession = Depends(get_db, scope="function"),
+    db:     AsyncSession = Depends(get_db),
 ):
     """Poll for workflow run status and progress."""
     run_data = await workflow_service.get_run_status(str(run_id), db)
     if not run_data:
         raise HTTPException(status_code=404, detail="Run not found.")
-    await _assert_course_access(UUID(run_data["course_id"]), user, db)
     return run_data
+
+
+@runs_router.get("/agent-pool")
+async def get_agent_pool(user: CurrentUser = Depends(get_current_user)):
+    """Which model each agent uses (agent pool)."""
+    from agents.graph import workflow as _wf  # noqa: F401  (makes sure the pool is built)
+    from agents.agent_pool import describe
+    return describe()
 
 
 @runs_router.get("/runs/{run_id}/steps")
 async def get_run_steps(
     run_id: UUID,
     user:   CurrentUser  = Depends(get_current_user),
-    db:     AsyncSession = Depends(get_db, scope="function"),
+    db:     AsyncSession = Depends(get_db),
 ):
     """Get step-by-step agent execution log for a run."""
-    await _run_access(run_id, user, db)
     from db.models.generated_content import AgentStep
     result = await db.execute(
         select(AgentStep)
@@ -116,6 +102,9 @@ async def get_run_steps(
     return [
         {
             "agent_name":    s.agent_name,
+            "step_type":     s.step_type,
+            "input_summary": s.input_summary,
+            "output_summary": s.output_summary,
             "status":        s.status,
             "tokens_used":   s.tokens_used,
             "duration_ms":   s.duration_ms,
@@ -134,10 +123,9 @@ async def get_run_steps(
 async def list_reports(
     course_id: UUID,
     user: CurrentUser  = Depends(get_current_user),
-    db:   AsyncSession = Depends(get_db, scope="function"),
+    db:   AsyncSession = Depends(get_db),
 ):
     """List all alignment reports for a course."""
-    await _assert_course_access(course_id, user, db)
     result = await db.execute(
         select(AlignmentReport)
         .where(AlignmentReport.course_id == course_id)
@@ -162,7 +150,7 @@ async def list_reports(
 async def get_report(
     report_id: UUID,
     user: CurrentUser  = Depends(get_current_user),
-    db:   AsyncSession = Depends(get_db, scope="function"),
+    db:   AsyncSession = Depends(get_db),
 ):
     """Get a full alignment report with all gaps."""
     result = await db.execute(
@@ -172,7 +160,6 @@ async def get_report(
     if not report:
         raise HTTPException(status_code=404, detail="Report not found.")
 
-    await _assert_course_access(report.course_id, user, db)
     gaps_result = await db.execute(
         select(AlignmentGapRecord).where(AlignmentGapRecord.report_id == report_id)
     )
@@ -207,16 +194,9 @@ async def resolve_gap(
     report_id: UUID,
     gap_id:    UUID,
     user: CurrentUser  = Depends(get_current_user),
-    db:   AsyncSession = Depends(get_db, scope="function"),
+    db:   AsyncSession = Depends(get_db),
 ):
     """Mark an alignment gap as manually resolved."""
-    report = await db.get(AlignmentReport, report_id)
-    if not report:
-        raise HTTPException(status_code=404, detail="Report not found.")
-    await _assert_course_access(report.course_id, user, db)
-    gap = await db.get(AlignmentGapRecord, gap_id)
-    if not gap or gap.report_id != report_id:
-        raise HTTPException(status_code=404, detail="Gap not found in report.")
     from sqlalchemy import update
     from datetime import datetime, timezone
     await db.execute(
@@ -240,15 +220,10 @@ async def list_approvals(
     status_filter: Optional[str] = Query(None, alias="status"),
     course_id:     Optional[UUID] = Query(None),
     user: CurrentUser  = Depends(get_current_user),
-    db:   AsyncSession = Depends(get_db, scope="function"),
+    db:   AsyncSession = Depends(get_db),
 ):
     """List generated content items pending review."""
-    from db.models.course import Course
-    q = select(GeneratedContentRecord).join(Course, Course.id == GeneratedContentRecord.course_id)
-    if "admin" not in user.roles:
-        q = q.where(Course.coordinator_id == UUID(user.id))
-    if course_id:
-        await _assert_course_access(course_id, user, db)
+    q = select(GeneratedContentRecord)
     if status_filter:
         q = q.where(GeneratedContentRecord.approval_status == status_filter)
     else:
@@ -262,11 +237,9 @@ async def list_approvals(
     return [
         {
             "id":             str(i.id),
-            "course_id": str(i.course_id),
-            "model_used": i.model_used,
             "content_type":   i.content_type,
             "title":          i.title,
-            "content":        await __import__("services.review", fromlist=["latest_text"]).latest_text(i,db),
+            "content":        i.content,
             "bloom_level":    i.bloom_level,
             "confidence_score": float(i.confidence_score or 0),
             "citations":      i.citations or [],
@@ -281,7 +254,7 @@ async def list_approvals(
 async def get_approval_item(
     content_id: UUID,
     user: CurrentUser  = Depends(get_current_user),
-    db:   AsyncSession = Depends(get_db, scope="function"),
+    db:   AsyncSession = Depends(get_db),
 ):
     result = await db.execute(
         select(GeneratedContentRecord).where(GeneratedContentRecord.id == content_id)
@@ -289,7 +262,6 @@ async def get_approval_item(
     item = result.scalar_one_or_none()
     if not item:
         raise HTTPException(status_code=404, detail="Content item not found.")
-    await _assert_course_access(item.course_id, user, db)
     return {
         "id":              str(item.id),
         "content_type":    item.content_type,
@@ -308,7 +280,7 @@ def _approval_body(decision: str):
         comment:    Optional[str] = Body(None),
         revision:   Optional[str] = Body(None),
         user: CurrentUser  = Depends(get_current_user),
-        db:   AsyncSession = Depends(get_db, scope="function"),
+        db:   AsyncSession = Depends(get_db),
     ):
         result = await workflow_service.submit_approval(
             content_id=str(content_id),
@@ -327,9 +299,8 @@ async def approve_content(
     content_id: UUID,
     comment: Optional[str] = Body(None),
     user: CurrentUser  = Depends(get_current_user),
-    db:   AsyncSession = Depends(get_db, scope="function"),
+    db:   AsyncSession = Depends(get_db),
 ):
-    await _content_access(content_id, user, db)
     return await workflow_service.submit_approval(
         str(content_id), str(user.id), "approved", comment, None, db
     )
@@ -341,11 +312,10 @@ async def revise_content(
     comment:  Optional[str] = Body(None),
     revision: Optional[str] = Body(None),
     user: CurrentUser  = Depends(get_current_user),
-    db:   AsyncSession = Depends(get_db, scope="function"),
+    db:   AsyncSession = Depends(get_db),
 ):
     if not revision:
         raise HTTPException(status_code=422, detail="revision text is required.")
-    await _content_access(content_id, user, db)
     return await workflow_service.submit_approval(
         str(content_id), str(user.id), "revised", comment, revision, db
     )
@@ -356,17 +326,8 @@ async def reject_content(
     content_id: UUID,
     comment: Optional[str] = Body(None),
     user: CurrentUser  = Depends(get_current_user),
-    db:   AsyncSession = Depends(get_db, scope="function"),
+    db:   AsyncSession = Depends(get_db),
 ):
-    await _content_access(content_id, user, db)
     return await workflow_service.submit_approval(
         str(content_id), str(user.id), "rejected", comment, None, db
     )
-
-
-@runs_router.post('/runs/{run_id}/cancel')
-async def cancel_run(run_id: UUID, user=Depends(get_current_user), db=Depends(get_db, scope="function")):
-    await _run_access(run_id,user,db)
-    if not await workflow_service.cancel(str(run_id)):
-        raise HTTPException(status_code=409,detail='Run is no longer active in this worker.')
-    return {'status':'cancelled'}

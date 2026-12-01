@@ -25,6 +25,13 @@ from rag.chunking.chunk_models import RetrievedChunk
 logger = logging.getLogger(__name__)
 
 
+_STOPWORDS = set(
+    "a an and are as at be been by can for from has have in into is it its of on or "
+    "that the their them these this to was were will with students student able "
+    "know understand knowledge course module week".split()
+)
+
+
 def _tokenise(text: str) -> List[str]:
     """
     Simple whitespace + punctuation tokeniser.
@@ -32,7 +39,7 @@ def _tokenise(text: str) -> List[str]:
     """
     text = text.lower()
     tokens = re.findall(r"\b[a-z0-9]+\b", text)
-    return tokens
+    return [t for t in tokens if t not in _STOPWORDS]
 
 
 class BM25Index:
@@ -74,7 +81,7 @@ class BM25Index:
             raw_score = float(scores[idx])
             if raw_score <= 0:
                 continue
-            norm_score = raw_score / (raw_score + 5.0)  # bounded heuristic; no per-batch perfect score
+            norm_score = raw_score / max_score if max_score > 0 else 0.0
 
             c    = self._chunks[idx]
             meta = c.get("metadata", {})

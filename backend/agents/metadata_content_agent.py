@@ -47,7 +47,7 @@ class MetadataContentAlignmentAgent(BaseAgent):
                 agent_name=self.name,
                 report_type="metadata_content",
                 overall_score=0.0,
-                status="needs_review",
+                status="fail",
                 findings={"error": "No modules found in course"},
             ))
 
@@ -62,7 +62,7 @@ class MetadataContentAlignmentAgent(BaseAgent):
                 agent_name=self.name,
                 report_type="metadata_content",
                 overall_score=0.0,
-                status="needs_review",
+                status="fail",
                 findings={"error": "No CLOs defined. Add CLOs before auditing."},
             ))
 
@@ -79,7 +79,6 @@ class MetadataContentAlignmentAgent(BaseAgent):
                 "code":    clo.get("code", "?"),
                 "text":    clo["text"][:120],
                 "score":   round(score, 3),
-                "evidence_chunk_ids": getattr(self,"last_evidence",[]),
                 "status":  "pass" if score >= PASS_THRESHOLD else
                            "warning" if score >= WARNING_THRESHOLD else "fail",
             })
@@ -122,17 +121,17 @@ class MetadataContentAlignmentAgent(BaseAgent):
         chunks = self._retrieve(
             query=clo_text,
             course_id=course_id,
-            top_k=10,
-            where={"artifact_type": {"$in": ["slides", "transcript", "reading", "other"]}},
+            top_k=6,
+            where={"artifact_type": {"$in": ["slides", "transcript"]}},   # not the handbook itself
+            rerank=False,   # the cross-encoder ranks objective-vs-slide pairs badly; the LLM judges instead
         )
 
-        self.last_evidence = [c.chunk_id for c in chunks[:3]]
         if not chunks:
             gap = AlignmentGap(
                 gap_id=str(uuid.uuid4()),
                 gap_type="clo_not_covered",
-                severity="warning",
-                description=f"{clo_code}: No supporting evidence found in the supplied materials; missing documents or independent study may explain this.",
+                severity="critical",
+                description=f"{clo_code}: No course content found covering this objective.",
                 affected_entity_type="clo",
                 affected_entity_id=clo.get("id"),
                 score=0.0,
@@ -140,8 +139,12 @@ class MetadataContentAlignmentAgent(BaseAgent):
             )
             return 0.0, gap, tokens
 
-        # Semantic score — best chunk similarity
-        semantic_score = max(c.score for c in chunks)
+        # Semantic score — LLM judges how well the best excerpts cover the objective
+        judged         = self._judge_coverage(clo_text, chunks)
+        tokens        += judged["tokens"] if judged else 0
+        semantic_score = judged["score"] if judged else 0.5      # 0.5 = unknown
+        judge_note     = (f" {judged['reason']}" if judged and judged["reason"]
+                          else "" if judged else " (LLM judge unavailable: semantic part neutral.)")
 
         # Keyword score — CLO keywords in retrieved texts
         keywords      = self._extract_keywords(clo_text)
@@ -165,7 +168,7 @@ class MetadataContentAlignmentAgent(BaseAgent):
                 description=(
                     f"{clo_code} coverage score {final:.2f} is below threshold. "
                     f"Keyword coverage: {keyword_score:.0%}. "
-                    f"Best semantic match: {semantic_score:.2f}."
+                    f"Coverage judged by the LLM: {semantic_score:.2f}.{judge_note}"
                 ),
                 affected_entity_type="clo",
                 affected_entity_id=clo.get("id"),

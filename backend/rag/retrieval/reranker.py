@@ -26,8 +26,17 @@ from typing import List, Optional
 from rag.chunking.chunk_models import RetrievedChunk
 
 logger        = logging.getLogger(__name__)
-RERANK_MODEL  = "cross-encoder/ms-marco-MiniLM-L-12-v2"
-MIN_SCORE     = -5.0   # raw logit threshold (very permissive; tune upwards if noise)
+import os as _os
+RERANK_MODEL  = _os.environ.get("RERANK_MODEL", "cross-encoder/ms-marco-MiniLM-L-12-v2")
+MIN_SCORE     = float(_os.environ.get("RERANK_MIN_SCORE", "-5.0"))   # raw logit threshold (very permissive; tune upwards if noise)
+
+
+def _sigmoid(x: float) -> float:
+    """Raw cross-encoder logit -> relevance between 0 and 1 (0.5 = borderline)."""
+    if x >= 0:
+        return 1.0 / (1.0 + math.exp(-x))
+    e = math.exp(x)
+    return e / (1.0 + e)
 
 
 class CrossEncoderReranker:
@@ -96,23 +105,14 @@ class CrossEncoderReranker:
         )
 
         results = []
-        for chunk, raw_score in scored[:top_k]:
-            if raw_score < min_score:
+        for chunk, score in scored[:top_k]:
+            if score < min_score:
                 continue
-            # Cross-encoder output is a raw, UNBOUNDED logit (can be negative,
-            # can be 8+, etc) — not a 0-1 similarity fraction. Every alignment
-            # agent downstream treats chunk.score as a 0-1 fraction (feeds it
-            # directly into percentage displays and compares it against
-            # thresholds like 0.5 / 0.6 / 0.75), so we normalize it here with
-            # a sigmoid before it ever leaves this module. Without this, a
-            # strong match (e.g. raw logit 4.24) was being displayed as
-            # "424%" and used as-is in weighted score formulas elsewhere.
-            normalized_score = 1.0 / (1.0 + math.exp(-raw_score))
             # Replace bi-encoder score with cross-encoder score
             results.append(RetrievedChunk(
                 chunk_id=chunk.chunk_id,
                 text=chunk.text,
-                score=normalized_score,
+                score=_sigmoid(float(score)),   # 0..1; raw logits are negative for weak matches
                 artifact_id=chunk.artifact_id,
                 artifact_type=chunk.artifact_type,
                 course_id=chunk.course_id,
@@ -124,8 +124,7 @@ class CrossEncoderReranker:
             ))
 
         logger.debug(
-            f"Reranker: {len(chunks)} -> {len(results)} chunks "
-            f"(top normalized score: {results[0].score:.3f})" if results else
-            f"Reranker: {len(chunks)} -> 0 chunks"
+            f"Reranker: {len(chunks)} → {len(results)} chunks "
+            f"(top score: {scored[0][1]:.3f} if scored else 'N/A')"
         )
         return results

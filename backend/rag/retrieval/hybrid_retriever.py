@@ -1,6 +1,6 @@
 """
 LECTIO — Hybrid Retriever
-Combines dense (SQL vectors) + sparse (BM25) results using
+Combines dense (ChromaDB) + sparse (BM25) results using
 Reciprocal Rank Fusion (RRF).
 
 Why RRF over weighted score combination?
@@ -25,11 +25,28 @@ from typing import Dict, List, Optional
 from rag.chunking.chunk_models import RetrievedChunk
 from rag.embedding.bge_embedder import BGEEmbedder
 from rag.retrieval.bm25_retriever import BM25Retriever
-from vector_db.sql_vector_store import SQLVectorStore
+from vector_db.chroma_client import ChromaCollectionManager
 
 logger = logging.getLogger(__name__)
 
 RRF_K = 60    # RRF smoothing constant (standard value from literature)
+
+
+def _matches_where(meta: dict, where: dict) -> bool:
+    """Minimal ChromaDB-style filter: equality, $in, $eq, $and."""
+    for key, cond in where.items():
+        if key == "$and":
+            if not all(_matches_where(meta, c) for c in cond):
+                return False
+        elif isinstance(cond, dict) and "$in" in cond:
+            if meta.get(key) not in cond["$in"]:
+                return False
+        elif isinstance(cond, dict) and "$eq" in cond:
+            if meta.get(key) != cond["$eq"]:
+                return False
+        elif meta.get(key) != cond:
+            return False
+    return True
 
 
 class HybridRetriever:
@@ -38,7 +55,7 @@ class HybridRetriever:
 
     Args:
         embedder:   BGEEmbedder instance
-        vectors:     SQLVectorStore instance
+        chroma:     ChromaCollectionManager instance
         bm25:       BM25Retriever instance
         dense_top_k: candidates from dense retrieval
         bm25_top_k:  candidates from BM25 retrieval
@@ -48,14 +65,14 @@ class HybridRetriever:
     def __init__(
         self,
         embedder:    BGEEmbedder,
-        vectors:      SQLVectorStore,
+        chroma:      ChromaCollectionManager,
         bm25:        BM25Retriever,
         dense_top_k: int = 20,
         bm25_top_k:  int = 20,
         final_top_k: int = 40,
     ):
         self.embedder    = embedder
-        self.vectors     = vectors
+        self.chroma      = chroma
         self.bm25        = bm25
         self.dense_top_k = dense_top_k
         self.bm25_top_k  = bm25_top_k
@@ -66,7 +83,7 @@ class HybridRetriever:
         query: str,
         course_id: str,
         top_k: Optional[int] = None,
-        where: Optional[dict] = None,          # SQL vectors metadata filter
+        where: Optional[dict] = None,          # ChromaDB metadata filter
         bm25_chunks_loader=None,               # callable for lazy BM25 rebuild
     ) -> List[RetrievedChunk]:
         """
@@ -76,7 +93,7 @@ class HybridRetriever:
             query:       natural language query
             course_id:   target course UUID (str)
             top_k:       override final result count
-            where:       optional SQL vectors metadata filter
+            where:       optional ChromaDB metadata filter
                          e.g. {"artifact_type": "slides", "week_number": 3}
             bm25_chunks_loader: callable() → List[dict] for lazy BM25 index build
 
@@ -87,7 +104,7 @@ class HybridRetriever:
 
         # ── Dense retrieval ────────────────────────────────────────────────────
         query_vec     = self.embedder.embed_query(query)
-        dense_results = self.vectors.query(
+        dense_results = self.chroma.query(
             course_id=course_id,
             query_embedding=query_vec,
             top_k=self.dense_top_k,
@@ -96,14 +113,21 @@ class HybridRetriever:
         logger.debug(f"Dense: {len(dense_results)} candidates")
 
         # ── Sparse retrieval (BM25) ────────────────────────────────────────────
-        bm25_results = self.bm25.search(
-            course_id=course_id,
-            query=query,
-            top_k=self.bm25_top_k,
-            chunks_loader=bm25_chunks_loader,
-        )
-        from rag.local_service import matches
-        bm25_results = [r for r in bm25_results if r.course_id == course_id and matches(r, where)]
+        if bm25_chunks_loader is None:
+            bm25_chunks_loader = lambda: self.chroma.get_all_chunks(course_id)
+        try:
+            bm25_results = self.bm25.search(
+                course_id=course_id,
+                query=query,
+                top_k=max(self.bm25_top_k * 10, 200) if where else self.bm25_top_k,
+                chunks_loader=bm25_chunks_loader,
+            )
+        except Exception as e:
+            logger.warning(f"BM25 search failed, using dense only: {e}")
+            bm25_results = []
+        if where:
+            bm25_results = [r for r in bm25_results if _matches_where(r.metadata, where)]
+        bm25_results = bm25_results[: self.bm25_top_k]
         logger.debug(f"BM25:  {len(bm25_results)} candidates")
 
         # ── Reciprocal Rank Fusion ─────────────────────────────────────────────
@@ -115,19 +139,15 @@ class HybridRetriever:
             if r.chunk_id not in chunk_map:
                 chunk_map[r.chunk_id] = r
 
-        # RRF controls ordering only. Preserve measured relevance.
-        sorted_items = sorted(fused.items(), key=lambda x: x[1], reverse=True)[:final_k]
-        max_rrf_score = sorted_items[0][1] if sorted_items else 1.0
-
+        # Assemble final results with fused scores
         fused_results: List[RetrievedChunk] = []
-        for chunk_id, rrf_score in sorted_items:
+        for chunk_id, rrf_score in sorted(fused.items(), key=lambda x: x[1], reverse=True)[:final_k]:
             if chunk_id in chunk_map:
                 r = chunk_map[chunk_id]
-                normalized_score = r.score  # Ranking is not relevance; never force best match to 1.0
                 fused_results.append(RetrievedChunk(
                     chunk_id=r.chunk_id,
                     text=r.text,
-                    score=normalized_score,
+                    score=rrf_score,
                     artifact_id=r.artifact_id,
                     artifact_type=r.artifact_type,
                     course_id=r.course_id,

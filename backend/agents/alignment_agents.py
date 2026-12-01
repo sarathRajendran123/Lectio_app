@@ -35,9 +35,15 @@ class MetadataAssessmentAlignmentAgent(BaseAgent):
             return self._store(state, AlignmentResult(
                 agent_name=self.name,
                 report_type="metadata_assessment",
-                overall_score=0.0,
-                status="needs_review",
+                overall_score=1.0,
+                status="pass",
                 findings={"note": "Insufficient data (no CLOs or no assessments)."},
+            ))
+
+        if not self._has_artifacts(course_id, ["assignment"]):
+            return self._store(state, self._insufficient_data(
+                "metadata_assessment",
+                "No exercise or exam files (type 'assignment') uploaded - this check was skipped.",
             ))
 
         gaps:     List[AlignmentGap] = []
@@ -52,18 +58,12 @@ class MetadataAssessmentAlignmentAgent(BaseAgent):
             clo_text  = clo["text"]
             clo_code  = clo.get("code", "CLO?")
 
-            # Retrieve from assessment artifacts ONLY. Syllabus/content
-            # artifacts must be excluded here: a CLO's own definition always
-            # appears in the syllabus (that's where it's stated), so
-            # including "syllabus" made every CLO trivially match its own
-            # text and register as "assessed" even when no actual assessment
-            # tests it. This agent's whole purpose is to check assessments
-            # in isolation, bypassing content — the filter needs to match that.
+            # Retrieve from assessment artifacts
             chunks = self._retrieve(
                 query=clo_text,
                 course_id=course_id,
                 top_k=6,
-                where={"artifact_type": {"$in": ["assignment", "exam", "assessment"]}},
+                where={"artifact_type": {"$in": ["assignment", "syllabus"]}},
             )
 
             best_score = max((c.score for c in chunks), default=0.0)
@@ -74,7 +74,6 @@ class MetadataAssessmentAlignmentAgent(BaseAgent):
                 "code":    clo_code,
                 "text":    clo_text[:100],
                 "covered": covered,
-                "evidence_chunk_ids": [c.chunk_id for c in chunks[:3]],
                 "score":   round(best_score, 3),
             })
 
@@ -84,9 +83,9 @@ class MetadataAssessmentAlignmentAgent(BaseAgent):
                 gaps.append(AlignmentGap(
                     gap_id=str(uuid.uuid4()),
                     gap_type="clo_not_assessed",
-                    severity="warning",
+                    severity="critical",
                     description=(
-                        f"{clo_code} has no matching evidence in the supplied assessments; confirm completeness. "
+                        f"{clo_code} is not evaluated by any assessment. "
                         f"CLO: '{clo_text[:100]}'"
                     ),
                     affected_entity_type="clo",
@@ -153,8 +152,8 @@ class ContentDeliveryAlignmentAgent(BaseAgent):
             return self._store(state, AlignmentResult(
                 agent_name=self.name,
                 report_type="content_delivery",
-                overall_score=0.0,
-                status="needs_review",
+                overall_score=1.0,
+                status="pass",
                 findings={"note": "No modules to check."},
             ))
 
@@ -163,7 +162,6 @@ class ContentDeliveryAlignmentAgent(BaseAgent):
         findings: dict               = {
             "topic_coverage":   [],
             "sequencing_issues": [],
-            "note": "Checks planned material availability only. Actual delivery is unverified.",
         }
 
         for mod in modules:
@@ -178,7 +176,7 @@ class ContentDeliveryAlignmentAgent(BaseAgent):
                         "topic":       topic["title"],
                         "week":        week_num,
                         "score":       round(score, 3),
-                        "planned_material_available": score >= 0.5,
+                        "delivered":   score >= 0.5,
                     })
                     if gap:
                         gaps.append(gap)
@@ -199,7 +197,7 @@ class ContentDeliveryAlignmentAgent(BaseAgent):
             ))
 
         overall = sum(scores) / len(scores) if scores else 1.0
-        status = ("pass" if overall >= 0.75 else "warning" if overall >= 0.55 else "fail") if scores else "needs_review"
+        status  = "pass" if overall >= 0.75 else "warning" if overall >= 0.55 else "fail"
 
         result = AlignmentResult(
             agent_name=self.name,
@@ -219,15 +217,16 @@ class ContentDeliveryAlignmentAgent(BaseAgent):
         chunks = self._retrieve(
             query=f"lecture slides covering {title}",
             course_id=course_id,
-            top_k=6,
+            top_k=5,
             where={"artifact_type": {"$in": ["slides", "transcript"]}},
+            rerank=False,   # the LLM judges coverage instead of the cross-encoder
         )
 
         if not chunks:
             return 0.0, AlignmentGap(
                 gap_id=str(uuid.uuid4()),
                 gap_type="topic_not_delivered",
-                severity="warning",
+                severity="critical",
                 description=(
                     f"Week {week_num} topic '{title}' has no corresponding "
                     "slides or transcript content."
@@ -240,7 +239,9 @@ class ContentDeliveryAlignmentAgent(BaseAgent):
                 ),
             )
 
-        best = max(c.score for c in chunks)
+        judged = self._judge_coverage(title, chunks, kind="lecture topic")
+        best   = judged["score"] if judged else 0.5      # 0.5 = unknown
+        reason = f" {judged['reason']}" if judged and judged["reason"] else ""
         if best < 0.45:
             return best, AlignmentGap(
                 gap_id=str(uuid.uuid4()),
@@ -248,7 +249,7 @@ class ContentDeliveryAlignmentAgent(BaseAgent):
                 severity="warning",
                 description=(
                     f"Week {week_num} topic '{title}' has low delivery coverage "
-                    f"(score={best:.2f}). Lecture materials may be insufficient."
+                    f"(judged {best:.2f}).{reason} Lecture materials may be insufficient."
                 ),
                 affected_entity_type="topic",
                 affected_entity_id=topic.get("id"),

@@ -80,7 +80,7 @@ def show_knowledge_graph():
             ay = -4.5
             _add_node(ax, ay, a["title"][:18], "assessment",
                       nodes_x, nodes_y, node_text, node_colour, node_size, hover_text,
-                      f"{a.get('type','').title()} | Weight: {(a.get('weight_percent') or 0):.0f}%")
+                      f"{a.get('type','').title()} | Weight: {a.get('weight_percent',0):.0f}%")
             _add_edge(0, 0, ax, ay, edge_x, edge_y)
 
     fig = go.Figure()
@@ -117,7 +117,7 @@ def show_knowledge_graph():
         margin=dict(t=20, b=20, l=20, r=20),
     )
     with col1:
-        st.plotly_chart(fig, width="stretch")
+        st.plotly_chart(fig, use_container_width=True)
 
     # Legend table
     st.divider()

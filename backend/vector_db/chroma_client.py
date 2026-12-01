@@ -178,6 +178,23 @@ class ChromaCollectionManager:
 
         return retrieved
 
+    def get_all_chunks(self, course_id: str) -> List[dict]:
+        """All chunks of a course as {chunk_id, text, metadata} (for the BM25 index)."""
+        collection = self.get_or_create_collection(course_id)
+        out: List[dict] = []
+        offset, page = 0, 1000
+        while True:
+            res = collection.get(include=["documents", "metadatas"], limit=page, offset=offset)
+            ids = res.get("ids") or []
+            if not ids:
+                break
+            for cid, doc, meta in zip(ids, res.get("documents") or [], res.get("metadatas") or []):
+                out.append({"chunk_id": cid, "text": doc or "", "metadata": meta or {}})
+            if len(ids) < page:
+                break
+            offset += page
+        return out
+
     def collection_count(self, course_id: str) -> int:
         """Number of vectors stored for a course."""
         try:

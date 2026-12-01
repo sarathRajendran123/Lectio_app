@@ -30,3 +30,8 @@ chroma_data/
 
 # Private development data, uploads, vector files and browser QA captures
 data/
+**/.env
+*.pyc
+*.zip
+lectio_backup_*/
+uploads/

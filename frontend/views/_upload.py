@@ -5,8 +5,8 @@ from utils.session_utils import get_client, safe_api_call, is_coordinator_or_abo
 from components.ui_components import status_badge, empty_state, confirm_action
 
 
-ARTIFACT_TYPES = ["syllabus", "slides", "assignment", "transcript", "module_manual", "other", "exam", "assessment", "schedule", "reading"]
-FILE_TYPES     = ["pdf", "docx", "pptx", "txt", "md", "vtt"]
+ARTIFACT_TYPES = ["syllabus", "slides", "assignment", "transcript", "module_manual", "other"]
+FILE_TYPES     = ["pdf", "docx", "pptx", "txt", "vtt"]
 
 
 def show_upload():
@@ -20,7 +20,7 @@ def show_upload():
 
     courses = courses_data.get("courses", [])
     if not courses:
-        if True:
+        if is_coordinator_or_above():
             _create_course_form(client)
         else:
             empty_state("No Courses Yet", "Ask your coordinator to create a course.")
@@ -33,7 +33,7 @@ def show_upload():
         selected_label = st.selectbox("Select Course", list(course_options.keys()))
     with col2:
         st.markdown("<br>", unsafe_allow_html=True)
-        if st.button("New Course"):
+        if is_coordinator_or_above() and st.button("New Course"):
             st.session_state["show_create_course"] = True
 
     if st.session_state.get("show_create_course"):
@@ -140,24 +140,12 @@ def _poll_run(client, run_id):
         data, err = safe_api_call(client.get_run_status, run_id)
         if err:
             break
-        s = data.get("status", "running")
-        # total_tokens can be present but explicitly None while a run is
-        # still in progress (the DB column has no default, only gets set
-        # once the workflow finishes) — dict.get(key, 0) only falls back to
-        # 0 when the key is MISSING, not when it's present but None, so it
-        # was still returning None here and crashing the ":," format spec.
-        tokens = data.get("total_tokens") or 0
+        s = str(data.get("status", "running")).split(".")[-1].lower()
         with placeholder.container():
-            st.info(f"Run status: {status_badge(s)} | Tokens: {tokens:,}")
+            st.info(f"Run status: {status_badge(s)} | Tokens: {data.get('total_tokens', 0):,}")
         if s in ("completed", "failed", "waiting_for_human"):
             if s == "completed":
                 st.success("Audit complete! Check Alignment Reports.")
-                # A "completed" status doesn't guarantee generation worked —
-                # error_message can carry a non-fatal warning (e.g. every
-                # content-generation attempt failed due to an LLM API issue)
-                # even though the workflow itself didn't crash.
-                if data.get("error_message"):
-                    st.warning(f"Note: {data['error_message']}")
             elif s == "waiting_for_human":
                 st.warning("Audit complete — items awaiting your review in Approval Center.")
             else:
