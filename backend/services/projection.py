@@ -113,14 +113,18 @@ def status_for(report_type: str, score: float) -> str:
     return 'pass' if score >= ok else 'warning' if score >= warn else 'fail'
 
 
-async def project_course(course_id, db) -> dict:
+async def project_course(course_id, db, include=()) -> dict:
+    """`include`: draft ids of this course to count as approved too (a what-if before approval); others' ids match nothing."""
     reports = (await db.scalars(select(AlignmentReport).where(AlignmentReport.course_id == course_id)
                                 .order_by(AlignmentReport.generated_at.desc()))).all()
     latest = {}
     for r in reports:
         latest.setdefault(r.report_type, r)
-    rows = (await db.scalars(select(GeneratedContentRecord).where(
-        GeneratedContentRecord.course_id == course_id, GeneratedContentRecord.approval_status == 'approved'))).all()
+    from sqlalchemy import or_
+    chosen = GeneratedContentRecord.approval_status == 'approved'
+    if include:
+        chosen = or_(chosen, GeneratedContentRecord.id.in_(list(include)))
+    rows = (await db.scalars(select(GeneratedContentRecord).where(GeneratedContentRecord.course_id == course_id, chosen))).all()
     drafts = [{'id': str(r.id), 'title': r.title, 'type': r.content_type, 'text': await latest_text(r, db)} for r in rows]
     dimensions = []
     if _neural() and drafts:   # one batch for every text we will compare
@@ -155,7 +159,8 @@ async def project_course(course_id, db) -> dict:
         entry.update(projected_score=round(projected, 4), projected_status=status_for(report_type, projected),
                      delta=round(projected - verified, 4))
         dimensions.append(entry)
-    return {'dimensions': dimensions, 'approved_drafts': len(drafts), 'basis': 'latest audit per check',
+    return {'dimensions': dimensions, 'approved_drafts': len(drafts), 'included_drafts': [str(r.id) for r in rows if r.approval_status != 'approved'],
+            'basis': 'latest audit per check',
             'method': 'Each addressed gap is re-checked against an approved draft with the audit similarity measure; the score moves '
                       'towards 100% by the severity-weighted share of gaps addressed. Projected, not verified: adopt the drafts in the '
                       'real course files and re-run the audit to verify.'}

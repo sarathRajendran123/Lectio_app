@@ -6,7 +6,7 @@ from components.ui_components import empty_state, confirm_action
 
 
 def show_admin():
-    st.title("Admin Panel")
+    st.title("Admin")
 
     if not is_admin():
         st.error("This page requires the **Admin** role.")
@@ -195,7 +195,7 @@ def _show_courses(client):
 
     courses = (data or {}).get("courses", [])
     if not courses:
-        empty_state("No Courses", "Courses appear here after they are created in Documents & upload.")
+        empty_state("No Courses", "Courses appear here after they are created on 1. Upload files.")
         return
 
     total = (data or {}).get("total", len(courses))

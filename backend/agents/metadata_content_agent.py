@@ -8,8 +8,8 @@ reading materials).
 Scoring per CLO:
   retrieval_score  = best retrieval indicator among the displayed passages
   keyword_score    = fraction of CLO keywords found in those passages
-  bloom_score      = heuristic cognitive-level comparison for those passages
-  CLO_score        = 0.4*semantic + 0.3*keyword + 0.3*bloom
+  CLO_score        = 0.5*semantic + 0.5*keyword (word stems; no Bloom share, see _audit_clo)
+  Competence objectives (presenting, discussion, teamwork) are not scored against teaching material.
 
 Overall = mean(CLO_scores)
 PASS    ≥ 0.75
@@ -22,13 +22,18 @@ import re
 import uuid
 from typing import List
 
-from agents.base_agent import BaseAgent
+from agents.base_agent import BaseAgent, TEACHING_TYPES, missing_material_reason
 from agents.graph.state import (
     AlignmentGap, AlignmentResult, LectioWorkflowState, Node,
 )
 from knowledge.bloom_classifier import classify_text
 
 logger = logging.getLogger(__name__)
+
+_COMPETENCE = re.compile(r"(?i)\b(?:pr(?:ä|ae)sentier\w*|present(?:s|ing|ation)?\b|diskussion\w*|diskutier\w*|discuss\w*|"
+    r"teams?\b|teamarbeit|gruppenarbeit|group\s+work|kommunizier\w*|communicat\w*)")
+# A competence verb next to subject matter ("present the transformer architecture") is still content.
+_CONTENT_HINT = re.compile(r"(?i)\b(?:architektur\w*|architecture\w*|algorithm\w*)\b")
 
 PASS_THRESHOLD    = 0.75
 WARNING_THRESHOLD = 0.55
@@ -48,7 +53,7 @@ class MetadataContentAlignmentAgent(BaseAgent):
                 report_type="metadata_content",
                 overall_score=0.0,
                 status="needs_review",
-                findings={"reason": "No course structure yet: upload a syllabus or module manual (or enter the modules in Course Structure) so the stated objectives can be compared with the teaching material."},
+                findings={"reason": "No course structure yet: upload a syllabus or module manual (or enter the modules in More > Course plan) so the stated objectives can be compared with the teaching material."},
             ))
 
         all_clos  = []
@@ -63,8 +68,14 @@ class MetadataContentAlignmentAgent(BaseAgent):
                 report_type="metadata_content",
                 overall_score=0.0,
                 status="needs_review",
-                findings={"reason": "No learning objectives found: none are stated in the uploaded syllabus or module manual and none could be derived. Add them in Course Structure or upload the module manual."},
+                findings={"reason": "No learning objectives found: none are stated in the uploaded syllabus or module manual and none could be derived. Add them in More > Course plan or upload the module manual."},
             ))
+
+        reason = missing_material_reason(state, TEACHING_TYPES, "lecture slides, a transcript or a reading", "the objectives")
+        if reason:
+            return self._store_result(state, AlignmentResult(
+                agent_name=self.name, report_type="metadata_content", overall_score=0.0,
+                status="needs_review", findings={"reason": reason}))
 
         gaps:   List[AlignmentGap] = []
         scores: List[float] = []
@@ -75,7 +86,17 @@ class MetadataContentAlignmentAgent(BaseAgent):
         from config import settings
         lexical_live = settings.runtime_mode == 'live' and getattr(settings, 'retrieval_backend', 'neural') == 'lexical'
 
+        competence = []
         for clo in all_clos:
+            # Presenting, discussing, teamwork and reflection are shown by what students do, not by what the
+            # teaching material says. Absence from slides is no evidence either way: list these for the
+            # assessment check instead of scoring them as uncovered content.
+            if _COMPETENCE.search(clo['text']) and not _CONTENT_HINT.search(clo['text']):
+                competence.append(clo.get('code', '?'))
+                findings["clo_scores"].append({"code": clo.get("code", "?"), "text": clo["text"][:120], "score": None,
+                    "evidence_chunk_ids": [], "status": "not_assessable",
+                    "reason": "Competence objective (presenting, discussion, teamwork or reflection): teaching material cannot show it; check the assessment."})
+                continue
             from config import settings
             from agents.cross_language import search_translation
             translated, translation_tokens, translation_status = search_translation(
@@ -100,6 +121,13 @@ class MetadataContentAlignmentAgent(BaseAgent):
             if gap:
                 gaps.append(gap)
 
+        if competence:
+            findings['competence_objectives'] = {'codes': competence, 'note': 'Not scored against teaching material; '
+                'these objectives are demonstrated in assessed work (presentations, projects, discussions).'}
+        if not scores:
+            findings['reason'] = 'Every objective is a competence objective that teaching material cannot show; check the assessment instead.'
+            return self._store_result(state, AlignmentResult(agent_name=self.name, report_type="metadata_content",
+                overall_score=0.0, status="needs_review", findings=findings))
         overall = sum(scores) / len(scores) if scores else 0.0
         status  = (
             "pass"    if overall >= PASS_THRESHOLD    else
@@ -180,18 +208,18 @@ class MetadataContentAlignmentAgent(BaseAgent):
         semantic_score = max(c.score for c in chunks)
 
         # Keyword score — CLO keywords in retrieved texts
-        combined_text = " ".join(c.text for c in chunks).lower()
-        keyword_groups = [self._extract_keywords(clo_text)]
+        # Word stems, not exact substrings: German inflection and compounds ("neuronaler" / "neuronale")
+        # must meet. Only the passages shown to the lecturer count.
+        from services.delivery_check import stems
+        combined_stems = stems(" ".join(c.text for c in chunks))
+        keyword_groups = [stems(" ".join(self._extract_keywords(clo_text)))]
         if translated:
-            keyword_groups.append(self._extract_keywords(translated))
-        keyword_score = max(sum(1 for kw in words if kw.lower() in combined_text) / max(len(words), 1)
-                            for words in keyword_groups)
+            keyword_groups.append(stems(" ".join(self._extract_keywords(translated))))
+        keyword_score = max(len(words & combined_stems) / max(len(words), 1) for words in keyword_groups)
 
-        # Bloom level score
-        clo_bloom     = clo.get("bloom_level") or classify_text(clo_text)[0] or "understand"
-        bloom_score   = self._bloom_score(clo_bloom, combined_text)
-
-        final = 0.4 * semantic_score + 0.3 * keyword_score + 0.3 * bloom_score
+        # No Bloom share: slides describe content, so their wording reads as "understand" whatever the
+        # objective's level. The student's level shows in assessments (content_assessment checks it).
+        final = 0.5 * semantic_score + 0.5 * keyword_score
 
         gap = None
         if final < WARNING_THRESHOLD:

@@ -37,7 +37,13 @@ app.session_state['refresh_token']=tokens['refresh_token']
 app.session_state['user']=user
 app.run()
 assert not app.exception,[e.message for e in app.exception]
-for page in list(app.sidebar.radio[0].options):
-    app.sidebar.radio[0].set_value(page).run()
-    assert not app.exception,(page,[e.message for e in app.exception])
-    print('PASS',page)
+for key in ('nav_main','nav_more'):
+    for page in list(app.sidebar.radio(key=key).options):
+        app.sidebar.radio(key=key).set_value(page).run()
+        assert not app.exception,(page,[e.message for e in app.exception])
+        print('PASS',page)
+app.sidebar.radio(key='nav_main').set_value('4. Improve').run()
+for button in [b for b in app.button if b.label=='What would this change in the scores?'][:1]:
+    button.click().run()
+    assert not app.exception,('what-if',[e.message for e in app.exception])
+    print('PASS what-if projection')

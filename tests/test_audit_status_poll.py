@@ -6,9 +6,9 @@ import pytest
 
 
 @pytest.mark.parametrize('status,expected', [
-    ('needs_review', 'finished with issues requiring review'),
+    ('needs_review', 'Check finished with notes'),
     ('cancelled', 'was cancelled'),
-    ('completed', 'Audit complete'),
+    ('completed', 'Check finished. Open 3. Results'),
 ])
 def test_terminal_audit_status_stops_polling_and_shows_message(status, expected):
     source = Path('frontend/views/_upload.py').read_text(encoding='utf-8')

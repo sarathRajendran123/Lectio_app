@@ -2,7 +2,7 @@
 import time
 import streamlit as st
 from utils.session_utils import get_client, safe_api_call, is_coordinator_or_above
-from components.ui_components import status_badge, empty_state, confirm_action
+from components.ui_components import status_badge, empty_state, confirm_action, remember_course
 
 
 ARTIFACT_TYPES = ["syllabus", "slides", "assignment", "transcript", "module_manual", "other", "exam", "assessment", "schedule", "reading"]
@@ -10,7 +10,8 @@ FILE_TYPES     = ["pdf", "docx", "pptx", "txt", "md", "vtt"]
 
 
 def show_upload():
-    st.title("Upload Course Artefacts")
+    st.title("Upload files")
+    st.caption("Step 1 of 4. Choose the course, add its files, and give each file the right type. Then go to 2. Run check.")
     client = get_client()
 
     # ── Course selector ────────────────────────────────────────────────────
@@ -30,7 +31,7 @@ def show_upload():
 
     col1, col2 = st.columns([3, 1])
     with col1:
-        selected_label = st.selectbox("Select Course", list(course_options.keys()))
+        selected_label = st.selectbox("Select Course", list(course_options.keys()), index=remember_course(course_options))
     with col2:
         st.markdown("<br>", unsafe_allow_html=True)
         if st.button("New Course"):
@@ -41,15 +42,16 @@ def show_upload():
         return
 
     course_id = course_options[selected_label]
+    st.session_state["active_course"] = course_id
 
     st.divider()
-    tab1, tab2, tab3 = st.tabs(["Upload Files", "Uploaded Artefacts", "Run Audit"])
+    tab1, tab2 = st.tabs(["Add files", "Your files"])
 
     # ── TAB 1: Upload ──────────────────────────────────────────────────────
     with tab1:
         col1, col2 = st.columns(2)
         with col1:
-            artifact_type = st.selectbox("Artefact Type", ARTIFACT_TYPES,
+            artifact_type = st.selectbox("File type", ARTIFACT_TYPES, index=ARTIFACT_TYPES.index("slides"),
                                          help="Used for every file unless you change it per file below.")
         with col2:
             uploaded_files = st.file_uploader(
@@ -59,6 +61,7 @@ def show_upload():
 
         if uploaded_files:
             st.markdown(f"**{len(uploaded_files)} file(s) selected.** Check the type of each file:")
+            st.caption(TYPE_GUIDE)
             chosen = []
             for i, f in enumerate(uploaded_files):
                 c1, c2 = st.columns([3, 2])
@@ -80,7 +83,7 @@ def show_upload():
                         started.append((f.name, result["id"]))
                 if already:
                     st.info(f"{len(already)} file(s) are already in this course and were skipped: "
-                            + ", ".join(already) + ". See Uploaded Artefacts for their status.")
+                            + ", ".join(already) + ". See Your files for their status.")
                 if started:
                     st.success(f"{len(started)} of {len(chosen)} file(s) uploaded; processing runs in the background.")
                     _poll_many(client, course_id, started)
@@ -89,42 +92,63 @@ def show_upload():
     with tab2:
         _show_artifacts(client, course_id)
 
-    # ── TAB 3: Run audit ───────────────────────────────────────────────────
-    with tab3:
-        st.markdown("### Run Full Alignment Audit")
-        st.info(
-            "The audit analyses all uploaded artefacts, checks alignment across "
-            "4 dimensions, and generates content to fill identified gaps."
-        )
-        if st.button("Start Audit", type="primary"):
-            result, err = safe_api_call(client.run_audit, course_id)
-            if err:
-                st.error(err)
-            else:
-                run_id = result["run_id"]
-                st.success(f"Audit started! Run ID: `{run_id[:8]}…`")
-                st.session_state["active_run_id"] = run_id
-
-        if st.session_state.get("active_run_id"):
-            _poll_run(client, st.session_state["active_run_id"])
 
 _NAME_HINTS = [   # file-name words (English and German) that say what a document is; first match wins
     ("module_manual", ("modulhandbuch", "module_manual", "module manual", "modulbeschreibung", "handbook")),
-    ("syllabus",      ("syllabus", "lehrplan")),
-    ("exam",          ("exam", "klausur", "prüfung", "pruefung")),
+    ("syllabus",      ("syllabus", "lehrplan", "organisation", "organization", "course_info", "kursinfo")),
+    ("exam",          ("exam", "klausur", "prüfung", "pruefung", "quiz", "test_")),
     ("transcript",    ("transcript", "transkript", ".vtt")),
     ("assignment",    ("assignment", "exercise", "übung", "uebung", "aufgabe", "worksheet")),
     ("schedule",      ("schedule", "zeitplan", "semesterplan")),
+    ("slides",        ("slides", "folien", "lecture", "vorlesung", "präsentation", "praesentation", "presentation", ".pptx")),
 ]
+
+TYPE_GUIDE = ("Lecture slides and notes: slides. Exam, quiz or test: exam. Exercise sheet or homework: assignment. "
+              "Course description or organisation: syllabus. Module handbook: module_manual. "
+              "The type decides what each check compares, so a wrong type gives empty results.")
 
 
 def guess_artifact_type(filename: str, default: str) -> str:
-    """Suggested type from the file name; the lecturer can change it. Falls back to the chosen default."""
+    """Suggested type from the file name; the lecturer can change it. A numbered file ("01_Einführung.pdf") is
+    usually one lecture of a series, so it is suggested as slides. Falls back to the chosen default."""
     name = (filename or "").lower()
     for kind, words in _NAME_HINTS:
         if any(w in name for w in words):
             return kind
+    import re
+    if re.search(r"(?:^|[_\s-])(?:vl|l|lec|kap|ch)?\d{1,2}[_\s.-]", name):   # "01_Einführung.pdf", "MWI_DL_02_...", "VL3 ..."
+        return "slides"
     return default
+
+
+def type_notes(checks) -> dict:
+    """File id -> one plain sentence for each file whose text suggests another type than the one it was uploaded as."""
+    notes = {}
+    for f in ((checks or {}).get("files", []) if isinstance(checks, dict) else checks or []):
+        if f.get("mismatch"):
+            notes[f["artifact_id"]] = (f"{f['filename']} was uploaded as {f['artifact_type'].replace('_', ' ')}, but its text looks like "
+                                       f"{f['suggested_type'].replace('_', ' ')}: " + "; ".join(f.get("reasons", [])) + ".")
+    return notes
+
+
+def audit_precheck(data, checks=None) -> list:
+    """Plain warnings for missing kinds of files, shown before an audit starts. A check without its files would
+    otherwise run on nothing. `checks`: the type check of the files' text, whose disagreements are listed too."""
+    artifacts = (data.get("artifacts", []) if isinstance(data, dict) else data) or []
+    types = [a.get("artifact_type") for a in artifacts if a.get("processing_status") == "done"]
+    if not types:
+        return ["No processed files yet. Upload the course files first, or wait until processing has finished."]
+    counts = ", ".join(f"{t}: {types.count(t)}" for t in sorted(set(types)))
+    lines = []
+    if not any(t in ("slides", "transcript", "reading", "other") for t in types):
+        lines.append(f"No lecture slides, transcript or reading (your files: {counts}). The checks of what is taught will show "
+                     "\"Not checked\". If your lecture files were uploaded as syllabus, change their type on 1. Upload files > Your files.")
+    if not any(t in ("exam", "assignment", "assessment") for t in types):
+        lines.append("No exam, quiz or exercise sheet. The two checks of what is tested will show \"Not checked\" until you upload one.")
+    notes = type_notes(checks) if checks else {}
+    if notes:
+        lines.append("Possibly the wrong file type (judged from the text; change it on 1. Upload files > Your files): " + " ".join(notes.values()))
+    return lines
 
 
 def _poll_many(client, course_id, started):
@@ -149,9 +173,9 @@ def _poll_many(client, course_id, started):
     if failed:
         st.error(f"{len(failed)} file(s) could not be processed: {', '.join(failed)}. The reason is in the Problem column.")
     if done == len(started):
-        st.success(f"All {done} file(s) processed. Check the **Course Structure** page for the objectives and schedule found.")
+        st.success(f"All {done} file(s) processed. See **3. Results > Objectives found** for the objectives that were read.")
     elif not failed:
-        st.warning("Some files are still processing; check the **Uploaded Artefacts** tab in a moment.")
+        st.warning("Some files are still processing; check the **Your files** tab in a moment.")
 
 
 def _poll_processing(client, course_id, artifact_id):
@@ -172,7 +196,7 @@ def _poll_processing(client, course_id, artifact_id):
             if consecutive_errors >= 5:
                 st.error(
                     f"Lost contact with the server while polling: {err}. "
-                    "Check the **Uploaded Artefacts** tab — processing may "
+                    "Check the **Your files** tab — processing may "
                     "still be running in the background."
                 )
                 break
@@ -188,13 +212,13 @@ def _poll_processing(client, course_id, artifact_id):
                 st.caption(
                     "If this course had no Learning Objectives yet, LECTIO just "
                     "scanned this file for any it could find — check the "
-                    "**Course Structure** page."
+                    "**More > Course plan** page."
                 )
             else:
                 st.error(f"Processing error: {status_data.get('processing_error','')}")
             break
     else:
-        st.warning("Still processing — check the **Uploaded Artefacts** tab in a moment; this is taking longer than usual.")
+        st.warning("Still processing — check the **Your files** tab in a moment; this is taking longer than usual.")
         
 def _poll_run(client, run_id):
     placeholder = st.empty()
@@ -214,7 +238,7 @@ def _poll_run(client, run_id):
             st.info(f"Run status: {status_badge(s)} | Tokens: {tokens:,}")
         if s in ("completed", "failed", "waiting_for_human", "needs_review", "cancelled"):
             if s == "completed":
-                st.success("Audit complete! Check Alignment Reports.")
+                st.success("Check finished. Open 3. Results.")
                 # A "completed" status doesn't guarantee generation worked —
                 # error_message can carry a non-fatal warning (e.g. every
                 # content-generation attempt failed due to an LLM API issue)
@@ -222,18 +246,18 @@ def _poll_run(client, run_id):
                 if data.get("error_message"):
                     st.warning(f"Note: {data['error_message']}")
             elif s == "waiting_for_human":
-                st.warning("Audit complete — items awaiting your review in Approval Center.")
+                st.warning("Check finished. Suggested drafts are waiting in 4. Improve.")
             elif s == "needs_review":
-                st.warning("Audit finished with issues requiring review. Check Alignment Reports and the audit details.")
+                st.warning("Check finished with notes. Open 3. Results.")
                 if data.get("error_message"):
                     st.warning(f"Note: {data['error_message']}")
             elif s == "cancelled":
-                st.warning("Audit was cancelled. Check Alignment Reports for any saved results.")
+                st.warning("Check was cancelled. 3. Results shows anything saved.")
             else:
                 st.error(f"Audit failed: {data.get('error_message','')}")
             break
         if _ == 59:
-            st.warning("Audit is taking longer than expected. Check back in Alignment Reports.")
+            st.warning("The check is taking longer than expected. Look at 3. Results in a few minutes.")
 
 
 def _show_artifacts(client, course_id):
@@ -242,17 +266,34 @@ def _show_artifacts(client, course_id):
         st.error(err); return
 
     artifacts = data.get("artifacts", []) if isinstance(data, dict) else data
+    if st.session_state.get("type_change_note"):
+        st.success(st.session_state.pop("type_change_note"))
     if not artifacts:
-        empty_state("No Artefacts Yet", "Upload course files in the Upload tab.")
+        empty_state("No files yet", "Add course files in the Add files tab.")
         return
+    checks, check_err = safe_api_call(client.check_types, course_id)
+    if check_err:
+        st.caption("The check of file types from their text is unavailable: " + check_err)
+    suggested = {f["artifact_id"]: f for f in (checks or {}).get("files", [])}
+    notes = type_notes(checks)
+    if notes:
+        st.warning(f"{len(notes)} file(s) may have the wrong type. Lectio read their text and they look like another kind "
+                   "of file. They are opened below; nothing changes until you click.")
 
     for a in artifacts:
         with st.expander(
             f"{status_badge(a['processing_status'])} "
             f"**{a['original_filename'] or a['filename']}** "
-            f"| {a['artifact_type']} | {(a['file_size_bytes'] or 0) // 1024} KB",
-            expanded=False,
+            f"| {a['artifact_type']} | {(a['file_size_bytes'] or 0) // 1024} KB" + (" | CHECK TYPE" if a["id"] in notes else ""),
+            expanded=a["id"] in notes,
         ):
+            if a["id"] in notes:
+                guess = suggested[a["id"]]["suggested_type"]
+                n1, n2 = st.columns([3, 1])
+                n1.warning(notes[a["id"]])
+                if n2.button(f"Use {guess.replace('_', ' ')}", key=f"use_type_{a['id']}", type="primary", width="stretch"):
+                    st.session_state[f"type_{a['id']}"] = guess
+                    st.session_state[f"apply_type_{a['id']}"] = True
             col1, col2, col3, col4 = st.columns(4)
             col1.metric("Chunks", a.get("chunk_count", 0))
             col2.metric("Pages", a.get("page_count") or "—")
@@ -260,6 +301,23 @@ def _show_artifacts(client, course_id):
             col4.metric("Words", a.get("word_count") or "—")
             if a.get("processing_error"):
                 st.error(a["processing_error"])
+            t1, t2 = st.columns([3, 1])
+            new_type = t1.selectbox("Type", ARTIFACT_TYPES, index=ARTIFACT_TYPES.index(a["artifact_type"]) if a["artifact_type"] in ARTIFACT_TYPES else 0,
+                                    key=f"type_{a['id']}", help=TYPE_GUIDE)
+            if new_type != a["artifact_type"] and (st.session_state.pop(f"apply_type_{a['id']}", False)
+                                                   or t2.button("Change type", key=f"set_type_{a['id']}", width="stretch")):
+                done, err = safe_api_call(client.change_artifact_type, course_id, a["id"], new_type)
+                if err:
+                    st.error(err)
+                else:
+                    note = f"Type changed to {new_type}. Run the check again (2. Run check) to update the results."
+                    if done.get("assessments_removed"):
+                        note += f" {done['assessments_removed']} exam item(s) read from this file were removed."
+                    if done.get("objectives_kept"):
+                        note += (f" {done['objectives_kept']} learning objective(s) were read from this file under its old type; "
+                                 "they stay until you review them in 3. Results > Objectives found.")
+                    st.session_state["type_change_note"] = note
+                    st.rerun()
             if confirm_action(
                 key=f"del_{a['id']}",
                 label="Delete",

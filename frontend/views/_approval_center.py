@@ -4,31 +4,38 @@ from utils.session_utils import get_client, safe_api_call
 from components.ui_components import render_citations, render_draft_feedback, bloom_chip, empty_state, status_badge
 
 CONTENT_LABELS = {
-    "clo": "CLO", "quiz": "Quiz", "exercise": "Exercise",
+    "clo": "Learning objective", "quiz": "Quiz", "exercise": "Exercise",
     "assessment": "Assessment", "description": "Description", "slide_outline": "Slide outline",
 }
 
 
-def show_approval_center():
-    st.title("Approval Center")
+STATUS_WORDS = {"pending": "Waiting for you", "approved": "Approved", "rejected": "Rejected", "revised": "Edited, waiting for approval"}
+
+
+def show_approval_center(course_id=None):
+    """All drafts with Approve / Edit / Reject. With a course_id (the Improve page) the course is fixed."""
+    if course_id is None:
+        st.title("Drafts to review")
     client = get_client()
 
     col1, col2, col3 = st.columns(3)
-    status_filter  = col1.selectbox("Filter by Status",
-                                    ["pending", "approved", "rejected", "revised"])
-    courses_data, _ = safe_api_call(client.list_courses)
-    courses          = (courses_data or {}).get("courses", [])
-    course_opts      = {"All Courses": None}
-    course_opts.update({f"{c['code']} — {c['title']}": c["id"] for c in courses})
-    selected_course_label = col2.selectbox("Course", list(course_opts.keys()))
-    course_filter    = course_opts[selected_course_label]
+    status_filter  = col1.selectbox("Show", list(STATUS_WORDS), format_func=STATUS_WORDS.get, key=f"draft_status_{course_id}")
+    if course_id is None:
+        courses_data, _ = safe_api_call(client.list_courses)
+        courses          = (courses_data or {}).get("courses", [])
+        course_opts      = {"All Courses": None}
+        course_opts.update({f"{c['code']} — {c['title']}": c["id"] for c in courses})
+        selected_course_label = col2.selectbox("Course", list(course_opts.keys()))
+        course_filter    = course_opts[selected_course_label]
+    else:
+        course_filter    = course_id
     projected_course = st.session_state.get("show_projection_for")
     if projected_course:
         from views._alignment_reports import render_projection
         render_projection(client, projected_course, compact=True)
         st.divider()
 
-    if col3.button("Refresh"):
+    if col3.button("Refresh", key=f"draft_refresh_{course_id}"):
         st.rerun()
 
     items, err = safe_api_call(client.list_approvals, status_filter, course_filter)
@@ -37,10 +44,10 @@ def show_approval_center():
     items = items or []
 
     if not items:
-        empty_state(f"No {status_filter.title()} Items",
-                    "All generated content will appear here for review."); return
+        empty_state(f"Nothing here: {STATUS_WORDS[status_filter].lower()}",
+                    "Drafts appear here after a check (Lectio writes them for the biggest gaps) or when you write one yourself."); return
 
-    st.caption(f"Showing **{len(items)}** {status_filter} item(s)")
+    st.caption(f"Showing **{len(items)}** draft(s): {STATUS_WORDS[status_filter].lower()}")
     st.divider()
 
     for item in items:
@@ -56,12 +63,12 @@ def _render_approval_card(client, item: dict, status_filter: str):
     header = (
         f"**{item.get('title','Untitled')}**  "
         f"&nbsp;`{type_label}`&nbsp;{bloom_chip(bloom)}&nbsp; "
-        f"Evidence heuristic: `{confidence:.0%}`"
+        f"Source match: `{confidence:.0%}`"
     )
 
     with st.expander(header, expanded=(status_filter == "pending")):
         # ── Content display ────────────────────────────────────────────────
-        st.markdown("**Generated Content:**")
+        st.markdown("**Suggested by AI (not used until you approve):**")
         st.markdown(
             f"""<div style="background:#f8f9fa; padding:1rem; border-radius:6px;
             border-left:4px solid #4F46E5; white-space:pre-wrap; font-size:0.9rem;">
@@ -109,6 +116,12 @@ def _render_approval_card(client, item: dict, status_filter: str):
         if False:
             st.caption(f"Status: {status_badge(item.get('approval_status',''))}")
             return
+
+        if item.get("approval_status") in ("pending", "revised"):
+            if st.button("What would this change in the scores?", key=f"whatif_{content_id}"):
+                st.session_state[f"whatif_open_{content_id}"] = True
+            if st.session_state.get(f"whatif_open_{content_id}"):
+                render_what_if(client, item.get("course_id"), content_id)
 
         # ── Action buttons ─────────────────────────────────────────────────
         st.divider()
@@ -183,3 +196,30 @@ def _render_approval_card(client, item: dict, status_filter: str):
                         st.error("Rejected and recorded.")
                         st.session_state.pop(action_key, None)
                         st.rerun()
+
+
+def render_what_if(client, course_id, content_id):
+    """Scores now, with the drafts already approved, and with this draft too: a projection, labelled as one."""
+    from components.ui_components import CHECK_NAMES
+    base, err = safe_api_call(client.workbench, f"courses/{course_id}/projection")
+    plus, err2 = safe_api_call(client.workbench, f"courses/{course_id}/projection?include={content_id}")
+    if err or err2:
+        st.error(err or err2); return
+    before = {d["report_type"]: d for d in (base or {}).get("dimensions", [])}
+    rows, closes = [], []
+    for d in (plus or {}).get("dimensions", []):
+        b = before.get(d["report_type"], {})
+        if d.get("projected_score") is None:
+            rows.append({"Question": CHECK_NAMES.get(d["report_type"], d["report_type"]), "Last check": "Not checked",
+                         "With approved drafts": "—", "With this draft too": "—"}); continue
+        rows.append({"Question": CHECK_NAMES.get(d["report_type"], d["report_type"]), "Last check": f"{d['verified_score']:.0%}",
+                     "With approved drafts": f"{b.get('projected_score', d['verified_score']):.0%}",
+                     "With this draft too": f"{d['projected_score']:.0%}"})
+        closes += [a for a in d["addressed"] if a["draft_id"] == content_id]
+    st.dataframe(rows, width="stretch", hide_index=True)
+    if closes:
+        st.caption("This draft would close: " + " | ".join(a["description"][:140] for a in closes))
+    else:
+        st.caption("This draft closes none of the findings Lectio can re-check this way (missing exam questions, untested topics, "
+                   "missing objectives). New teaching only counts after you change your files and run the check again.")
+    st.caption("Projection, not a result: only a new check after you change your real files gives a new score. Projections stop at 95%.")

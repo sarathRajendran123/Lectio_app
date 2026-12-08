@@ -7,7 +7,7 @@ from components.ui_components import empty_state
 
 
 def show_analytics():
-    st.title("Analytics")
+    st.title("History and stats")
     client = get_client()
 
     courses_data, err = safe_api_call(client.list_courses)

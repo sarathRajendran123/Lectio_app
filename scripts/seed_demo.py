@@ -21,4 +21,4 @@ module=client.create_module(cid,{'title':'Planned teaching','sequence_number':1}
 for number,title in [(1,'Binary search'),(2,'Graph traversal')]:
     week=client.create_week(cid,module['id'],{'week_number':number,'title':title})
     client.create_topic(cid,module['id'],week['id'],{'title':title,'sequence_order':1})
-print('Created explicit demo course. Open Course workbench, inspect processing, then run an audit.')
+print('Created explicit demo course. Open 1. Upload files to see the files, then 2. Run check.')

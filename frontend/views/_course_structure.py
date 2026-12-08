@@ -6,14 +6,14 @@ has nothing meaningful to compare files to.
 """
 import streamlit as st
 from utils.session_utils import get_client, safe_api_call, is_coordinator_or_above
-from components.ui_components import bloom_chip, empty_state
+from components.ui_components import bloom_chip, empty_state, remember_course
 
 BLOOM_LEVELS      = ["remember", "understand", "apply", "analyse", "evaluate", "create"]
 ASSESSMENT_TYPES  = ["assignment", "quiz", "exam", "project", "practical"]
 
 
 def show_course_structure():
-    st.title("Course Structure")
+    st.title("Course plan")
     st.caption(
         "Add Modules, Weeks/Topics, Learning Objectives (CLOs), and Assessments here. "
         "The alignment audit compares your uploaded files against **this** data — "
@@ -32,8 +32,9 @@ def show_course_structure():
         return
 
     course_options = {f"{c['code']} — {c['title']}": c["id"] for c in courses}
-    selected_label = st.selectbox("Select Course", list(course_options.keys()))
+    selected_label = st.selectbox("Select Course", list(course_options.keys()), index=remember_course(course_options))
     course_id = course_options[selected_label]
+    st.session_state["active_course"] = course_id
 
     st.divider()
 

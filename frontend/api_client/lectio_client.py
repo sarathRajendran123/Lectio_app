@@ -212,6 +212,19 @@ class LectioClient:
                 f"{self._base}/api/v1/courses/{course_id}/artifacts/{artifact_id}/status",
                 headers=self._headers()))
 
+    def check_types(self, course_id: str) -> dict:
+        """The type each processed file's text suggests, and whether it disagrees with its uploaded type."""
+        with _session(TIMEOUT) as c:
+            return self._check(c.get(
+                f"{self._base}/api/v1/courses/{course_id}/artifacts/type-check",
+                headers=self._headers()))
+
+    def change_artifact_type(self, course_id: str, artifact_id: str, artifact_type: str) -> dict:
+        with _session(TIMEOUT) as c:
+            return self._check(c.patch(
+                f"{self._base}/api/v1/courses/{course_id}/artifacts/{artifact_id}",
+                headers=self._headers(), json={"artifact_type": artifact_type}))
+
     def delete_artifact(self, course_id: str, artifact_id: str) -> None:
         with _session(TIMEOUT) as c:
             self._check(c.delete(

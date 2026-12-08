@@ -89,14 +89,33 @@ def test_coverage_and_evidence_use_same_full_objective_passages(monkeypatch):
             return [admin, second, third]
         return [relevant]
     monkeypatch.setattr(agent, '_retrieve', retrieve)
-    monkeypatch.setattr(agent, '_bloom_score', lambda *_: 0.0)
     objective = {'id': 'objective', 'code': 'EXT-1', 'text': 'Die Studierenden verstehen Deep Learning',
                  'bloom_level': 'understand'}
     score, gap, _ = agent._audit_clo(objective, 'course')
     assert queries == [(objective['text'], 10), (agent.search_query, 10)]
     assert agent.last_evidence == ['teaching', 'industry', 'applications']
-    assert gap and 'Best retrieval match: 0.60' in gap.description
-    assert 'admin' not in gap.evidence_chunk_ids
+    # The displayed passages teach the objective, so it is not flagged (the Bloom share that used to force a
+    # gap here was removed: slide wording cannot show a student's cognitive level).
+    assert gap is None and score >= 0.55
+    assert 'admin' not in agent.last_evidence
+
+
+def test_a_taught_german_objective_is_not_flagged_because_of_word_forms(monkeypatch):
+    agent = MetadataContentAlignmentAgent()
+    agent.search_query = None
+    chunk = SimpleNamespace(chunk_id='slides-2', score=.62, page_number=3, artifact_id='slides',
+                            text='Grundlagen neuronale Netze: Neuronen, Aktivierungsfunktionen, Backpropagation, Architekturen im Überblick.')
+    monkeypatch.setattr(agent, '_retrieve', lambda **_: [chunk])
+    objective = {'id': 'o2', 'code': 'EXT-2', 'text': 'Sie beherrschen die Grundlagen neuronaler Netze und verschiedene Architekturen.'}
+    score, gap, _ = agent._audit_clo(objective, 'course')
+    assert gap is None and score >= 0.55
+
+
+def test_a_presentation_objective_is_listed_for_the_assessment_not_flagged_as_uncovered(monkeypatch):
+    from agents.metadata_content_agent import _COMPETENCE, _CONTENT_HINT
+    text = 'Sie präsentieren anspruchsvolle Ergebnisse verständlich vor verschiedenen Stakeholdern.'
+    assert _COMPETENCE.search(text) and not _CONTENT_HINT.search(text)
+    assert not _COMPETENCE.search('Sie kennen moderne Trainingsverfahren und Optimierungstechniken.')
 
 
 def test_german_keyword_extraction_keeps_umlauts_and_skips_common_words():

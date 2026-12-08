@@ -30,6 +30,7 @@ BODIES = {
     ("POST", "/courses/{course_id}/evidence/lookup"): {"chunk_ids": []},
     ("POST", "/courses/{course_id}/generate"): {"content_type": "exercise", "purpose": "Practice sorting algorithms"},
     ("PATCH", "/courses/{course_id}/objectives/{objective_id}"): {"text": "Explain how merge sort works."},
+    ("PATCH", "/courses/{course_id}/artifacts/{artifact_id}"): {"artifact_type": "exam"},
     ("POST", "/reports/{report_id}/findings/{gap_id}/review"): {"decision": "rejected", "rationale": "outsider"},
     ("PUT", "/courses/{course_id}/intent"): {"goals": "Outsider goals for this course."},
     ("POST", "/courses/{course_id}/constraints"): {"text": "Outsider rule for this course."},

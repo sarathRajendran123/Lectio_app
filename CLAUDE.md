@@ -244,7 +244,7 @@ Rules for every page:
 How pages are written:
 
 - All HTTP goes through `LectioClient`. Call it as `data, err = safe_api_call(client.method, args)`, show `err` with `st.error`, and handle `data` being `None`. For newer endpoints use `client.workbench(path, method, data)`.
-- A new page is a `show_*` function in `frontend/views/_name.py`, added to `PAGES` and to the dispatch chain in `app.py`.
+- A new page is a `show_*` function in `frontend/views/_name.py`, added to `MAIN` (the four numbered steps, keep it at four) or `MORE` and to the dispatch chain in `app.py`. Page names are plain words; the page guide is in `docs/PAGE_GUIDE.md`.
 - Widgets need stable unique keys built from the record id (`key=f"app_{content_id}"`).
 - Use `width="stretch"` on buttons and dataframes (this Streamlit version; not `use_container_width`).
 - The client caches GETs for 3 seconds and clears the cache on any write. Polling URLs containing `/runs/` or `/status` are never cached. Do not add another cache layer.

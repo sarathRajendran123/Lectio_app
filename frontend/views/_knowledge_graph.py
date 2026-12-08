@@ -2,7 +2,7 @@
 import streamlit as st
 import plotly.graph_objects as go
 from utils.session_utils import get_client, safe_api_call
-from components.ui_components import empty_state
+from components.ui_components import empty_state, remember_course
 
 NODE_COLOURS = {
     "course":     "#4F46E5",
@@ -15,7 +15,7 @@ NODE_COLOURS = {
 
 
 def show_knowledge_graph():
-    st.title("Knowledge Graph")
+    st.title("Topic map")
     st.caption("Interactive view of course structure — modules, topics, CLOs, and assessments.")
     client = get_client()
 
@@ -28,8 +28,9 @@ def show_knowledge_graph():
         empty_state("No Courses", "Create a course to view its knowledge graph."); return
 
     opts   = {f"{c['code']} — {c['title']}": c["id"] for c in courses}
-    label  = st.selectbox("Course", list(opts.keys()))
+    label  = st.selectbox("Course", list(opts.keys()), index=remember_course(opts))
     cid    = opts[label]
+    st.session_state["active_course"] = cid
 
     col1, col2 = st.columns([3, 1])
     with col2:

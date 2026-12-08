@@ -46,7 +46,7 @@ def render_gap_table(gaps: list):
             "Severity":    severity_badge(g.get("severity", "")),
             "Type":        g.get("gap_type", "").replace("_", " ").title(),
             "Description": g.get("description", "")[:120],
-            "Score":       f"{(g.get('score') or 0):.0%}",
+            "Evidence match": f"{g['score']:.0%}" if g.get("score") else "none found",
             "Resolved":    "Yes" if g.get("is_resolved") else "No",
         })
     df = pd.DataFrame(rows)
@@ -136,3 +136,45 @@ def confirm_action(key: str, label: str, message: str) -> bool:
             st.session_state[confirm_key] = False
             st.rerun()
         return False
+
+
+# ── Plain names shared by every page ──────────────────────────────────────────
+
+CHECK_NAMES = {   # each check as the question it answers
+    "metadata_content":    "Do the objectives match the teaching?",
+    "content_assessment":  "Does the exam test what was taught?",
+    "metadata_assessment": "Is every objective tested?",
+    "content_delivery":    "Was the plan delivered?",
+}
+CHECK_AGENTS = {   # the agent that runs each check, as the findings board names it
+    "metadata_content":    "Objectives check",
+    "content_assessment":  "Exam coverage check",
+    "metadata_assessment": "Objective testing check",
+    "content_delivery":    "Delivery check",
+}
+
+
+def pick_course(client, label: str = "Course", key: str = "course_pick"):
+    """The course selector every page shares: it opens on the course chosen last, on any page. Returns the course dict or None."""
+    from utils.session_utils import safe_api_call
+    data, err = safe_api_call(client.list_courses)
+    if err:
+        st.error(err)
+        return None
+    courses = (data or {}).get("courses", [])
+    if not courses:
+        empty_state("No courses yet", "Create a course on 1. Upload files.")
+        return None
+    ids = [c["id"] for c in courses]
+    active = st.session_state.get("active_course")
+    course = st.selectbox(label, courses, index=ids.index(active) if active in ids else 0, key=key,
+                          format_func=lambda c: f"{c['code']} · {c['title']}")
+    st.session_state["active_course"] = course["id"]
+    return course
+
+
+def remember_course(options: dict) -> int:
+    """Index of the last chosen course in a page's own {label: id} list, so older pages open on the same course."""
+    ids = list(options.values())
+    active = st.session_state.get("active_course")
+    return ids.index(active) if active in ids else 0

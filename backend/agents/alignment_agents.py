@@ -9,7 +9,7 @@ import logging
 import uuid
 from typing import List
 
-from agents.base_agent import BaseAgent
+from agents.base_agent import BaseAgent, DELIVERY_TYPES, missing_material_reason
 from agents.graph.state import (
     AlignmentGap, AlignmentResult, LectioWorkflowState, Node,
 )
@@ -155,8 +155,14 @@ class ContentDeliveryAlignmentAgent(BaseAgent):
                 report_type="content_delivery",
                 overall_score=0.0,
                 status="needs_review",
-                findings={"reason": "No weekly schedule available: add 'Week N: topic' (German: 'Woche N: Thema') lines to the syllabus or enter the schedule in Course Structure."},
+                findings={"reason": "No weekly schedule available: add 'Week N: topic' (German: 'Woche N: Thema') lines to the syllabus or enter the schedule in More > Course plan."},
             ))
+
+        reason = missing_material_reason(state, DELIVERY_TYPES, "lecture slides or transcript", "the weekly plan")
+        if reason:
+            return self._store(state, AlignmentResult(
+                agent_name=self.name, report_type="content_delivery", overall_score=0.0,
+                status="needs_review", findings={"reason": reason}))
 
         gaps:     List[AlignmentGap] = []
         scores:   List[float]        = []
@@ -201,7 +207,7 @@ class ContentDeliveryAlignmentAgent(BaseAgent):
         overall = sum(scores) / len(scores) if scores else 1.0
         status = ("pass" if overall >= 0.75 else "warning" if overall >= 0.55 else "fail") if scores else "needs_review"
         if not scores:
-            findings["reason"] = "The course has modules but no weekly topics to compare with the materials: add a schedule to the syllabus or in Course Structure."
+            findings["reason"] = "The course has modules but no weekly topics to compare with the materials: add a schedule to the syllabus or in More > Course plan."
 
         result = AlignmentResult(
             agent_name=self.name,

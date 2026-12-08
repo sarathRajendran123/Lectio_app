@@ -419,11 +419,15 @@ async def apply_approved(content_id:UUID,body:ApplySuggestion,user=Depends(get_c
     return {'applied':True,'target_type':target_type,'target_id':str(target.id),'source_documents_modified':False,'rerun_audit_required':True}
 
 @router.get('/courses/{course_id}/projection')
-async def projection(course_id:UUID,user=Depends(get_current_user),db=Depends(get_db, scope="function")):
-    """Projected scores if approved drafts are adopted; verified scores stay those of the last audit."""
+async def projection(course_id:UUID,include:str='',user=Depends(get_current_user),db=Depends(get_db, scope="function")):
+    """Projected scores if approved drafts are adopted; verified scores stay those of the last audit.
+    `include` (comma-separated draft ids of this course, at most 20) adds drafts not yet approved, to answer
+    "what would this draft change?" before the lecturer decides."""
     await _assert_course_access(course_id,user,db)
+    try:extra=[UUID(x) for x in include.split(',') if x.strip()][:20]
+    except ValueError:raise HTTPException(422,'include must be draft ids separated by commas.')
     from services.projection import project_course
-    return await project_course(course_id,db)
+    return await project_course(course_id,db,include=extra)
 
 @router.get('/system/agent-profiles')
 async def agent_profiles(user=Depends(get_current_user)):

@@ -6,15 +6,10 @@ import plotly.graph_objects as go
 import plotly.express as px
 import pandas as pd
 from utils.session_utils import get_client, safe_api_call
-from components.ui_components import render_gap_table, empty_state
+from components.ui_components import render_gap_table, empty_state, remember_course, CHECK_NAMES
 
 
-REPORT_LABELS = {
-    "metadata_content":    "Metadata ↔ Content",
-    "content_assessment":  "Content ↔ Assessment",
-    "metadata_assessment": "Metadata ↔ Assessment",
-    "content_delivery":    "Content ↔ Delivery",
-}
+REPORT_LABELS = CHECK_NAMES   # each check as the question it answers
 
 
 def render_projection(client, course_id, compact=False):
@@ -23,7 +18,7 @@ def render_projection(client, course_id, compact=False):
         data, err = safe_api_call(client.workbench, f"courses/{course_id}/projection")
     if err or not data or not data.get("dimensions"):
         return
-    st.markdown("#### If your approved drafts are adopted")
+    st.markdown("#### Scores if your approved drafts are used (projection)")
     if not data["approved_drafts"]:
         st.caption("No approved drafts yet. Approve a suggested draft and this shows how far it would close the gaps, "
                    "without re-running the whole audit.")
@@ -34,7 +29,7 @@ def render_projection(client, course_id, compact=False):
     for col, d in zip(cols, data["dimensions"]):
         label = REPORT_LABELS.get(d["report_type"], d["report_type"])
         if d["projected_score"] is None:
-            col.metric(label, "Not assessable"); continue
+            col.metric(label, "Not checked"); continue
         col.metric(label, f"{d['projected_score']:.0%}", delta=f"{d['delta']:+.0%} vs current {d['verified_score']:.0%}")
         col.caption(f"{len(d['addressed'])} of {d['gaps_total']} findings addressed")
     if compact:
@@ -50,7 +45,7 @@ def render_projection(client, course_id, compact=False):
 
 
 def show_reports():
-    st.title("Alignment Reports")
+    st.title("Score details")
     client = get_client()
 
     courses_data, err = safe_api_call(client.list_courses)
@@ -62,14 +57,19 @@ def show_reports():
         empty_state("No Courses", "Create a course and run an audit first."); return
 
     course_options = {f"{c['code']} — {c['title']}": c["id"] for c in courses}
-    selected_label = st.selectbox("Course", list(course_options.keys()))
+    selected_label = st.selectbox("Course", list(course_options.keys()), index=remember_course(course_options))
     course_id      = course_options[selected_label]
+    st.session_state["active_course"] = course_id
+    render_scores(client, course_id)
 
+
+def render_scores(client, course_id, details=True):
+    """Score cards for one check run, the projection, and (with details) one tab per check."""
     reports, err = safe_api_call(client.list_reports, course_id)
     if err:
         st.error(err); return
     if not reports:
-        empty_state("No Reports Yet", "Run an alignment audit from the Upload page."); return
+        empty_state("No results yet", "Start a check on 2. Run check."); return
 
     # ── Report selector ────────────────────────────────────────────────────
     # Group by the actual run_id, NOT by calendar day. Grouping by day used
@@ -89,9 +89,9 @@ def show_reports():
     def _run_label(k: str) -> str:
         reports_for_run = by_run[k]
         ts = reports_for_run[0]["generated_at"][:19].replace("T", " ")
-        return f"Run at {ts} ({len(reports_for_run)} checks)"
+        return f"Check of {ts} ({len(reports_for_run)} questions)"
 
-    selected_run = st.selectbox("Audit Run", run_order, format_func=_run_label)
+    selected_run = st.selectbox("Check run", run_order, format_func=_run_label, key=f"run_pick_{course_id}")
     run_reports  = by_run[selected_run]
 
     # ── Overall score cards ────────────────────────────────────────────────
@@ -109,17 +109,25 @@ def show_reports():
                 unscored = not has_statistics(r)
                 # "Not assessable" does not fit the card's large value at normal widths, so it is the label below a dash
                 st.metric(label, "—" if unscored else f"{score:.0%}",
-                          delta=("NOT ASSESSABLE" if unscored else r["status"].upper().replace("_", " ")),
+                          delta=("NOT CHECKED" if unscored else r["status"].upper().replace("_", " ")),
                           delta_color="off" if unscored else delta_c)
                 st.caption(f"{r.get('gap_count') or 0} finding(s)")
                 if unscored:
-                    st.caption("No score, because: " + (r.get("reason") or "no reason was recorded."))
+                    st.caption("Not checked: " + (r.get("reason") or "no reason was recorded.").removeprefix("Not checked: "))
                 elif r["status"] == "needs_review":
                     st.caption("Statistics shown, review needed: " + (r.get("reason") or "see the details below."))
                 if r.get("model_review_error"):
                     st.warning("Model review unavailable: " + r["model_review_error"] + " Other checks are separate and should be interpreted with their stated limitations.")
             else:
                 st.metric(label, "—", delta="not run", delta_color="off")
+    first, _ = safe_api_call(client.get_report, run_reports[0]["id"])
+    used = report_findings(first or {}).get("source_manifest") or []
+    if used:
+        kinds = sorted({u.get("type") for u in used if u.get("status") == "done"})
+        st.caption("Files this check used, by type: " + ", ".join(f"{k} {sum(1 for u in used if u.get('type') == k and u.get('status') == 'done')}" for k in kinds)
+                   + ". Missing types: " + (", ".join(t for t in ("slides", "transcript", "exam") if t not in kinds) or "none") + ".")
+    if not details:
+        return
 
     render_projection(client, course_id)
     st.divider()
@@ -183,15 +191,15 @@ def _render_report_detail(client, report_meta):
 
     col1, col2, col3 = st.columns(3)
     unscored = not has_statistics(report)
-    col1.metric("Overall Score", "Not assessable" if unscored else f"{report['overall_score']:.0%}")
-    col2.metric("Gaps Found",    report_meta.get("gap_count", len(report.get("gaps", []))))
+    col1.metric("Score", "Not checked" if unscored else f"{report['overall_score']:.0%}")
+    col2.metric("Findings",    report_meta.get("gap_count", len(report.get("gaps", []))))
     col3.metric("Status",        report["status"].upper())
 
     # ── Findings detail ────────────────────────────────────────────────────
     findings = report_findings(report)
     reason = report.get("reason") or report_meta.get("reason")
     if unscored:
-        st.warning("Not assessable: " + (reason or "no reason was recorded."))
+        st.warning("Not checked: " + (reason or "no reason was recorded.").removeprefix("Not checked: "))
     elif report["status"] == "needs_review":
         st.warning("NEEDS REVIEW. The statistics below were computed, but: " + (reason or "the audit asked for a review of this check."))
     review = findings.get("live_review") if isinstance(findings.get("live_review"), dict) else {}
@@ -218,7 +226,7 @@ def _render_report_detail(client, report_meta):
         if note:
             st.caption(str(note))
 
-    st.markdown("#### Identified Gaps")
+    st.markdown("#### Findings")
     render_gap_table(report.get("gaps", []))
 
     recs = report.get("recommendations") or []
@@ -231,7 +239,7 @@ def _render_report_detail(client, report_meta):
 def _render_clo_heatmap(clo_scores: list):
     if not clo_scores:
         return
-    st.markdown("#### CLO Coverage Scores")
+    st.markdown("#### How well each objective is taught")
     df = pd.DataFrame(clo_scores)
     if df.empty:
         return
@@ -239,8 +247,8 @@ def _render_clo_heatmap(clo_scores: list):
         df, x="code", y="score", color="score",
         color_continuous_scale=["#dc3545","#ffc107","#198754"],
         range_color=[0, 1],
-        labels={"code": "CLO", "score": "Coverage Score"},
-        title="Coverage Score per CLO",
+        labels={"code": "Objective", "score": "Score"},
+        title="Score per learning objective",
         height=300,
     )
     fig.add_hline(y=0.75, line_dash="dash", line_color="green",
@@ -254,7 +262,7 @@ def _render_clo_heatmap(clo_scores: list):
 def _render_assessment_table(assessment_scores: list):
     if not assessment_scores:
         return
-    st.markdown("#### Assessment Coverage")
+    st.markdown("#### How well each exam question is supported by the teaching")
     df = pd.DataFrame([{
         "Assessment": a["title"],
         "Type":       a.get("type", "—").title(),
@@ -267,7 +275,7 @@ def _render_assessment_table(assessment_scores: list):
 def _render_topic_coverage(topics: list):
     if not topics:
         return
-    st.markdown("#### Topic Delivery Coverage")
+    st.markdown("#### Planned topics found in slides or transcript")
     delivered     = sum(1 for t in topics if t.get("delivered"))
     not_delivered = len(topics) - delivered
     fig = go.Figure(go.Pie(
