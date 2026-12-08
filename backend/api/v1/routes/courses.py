@@ -144,11 +144,40 @@ async def delete_course(
     user: CurrentUser  = Depends(require_role("admin")),
     db:   AsyncSession = Depends(get_db, scope="function"),
 ):
-    """Delete a course. Admin only."""
+    """Delete a course with all its documents, audits and drafts. Admin only.
+
+    Refused while an audit of the course is running or paused. Database rows
+    go by cascade; uploaded files are removed from disk after the commit.
+    """
+    from sqlalchemy import select
+    from db.models.artifact import CourseArtifact
+    from services.admission import assert_idle
+    from services.upload_service import UploadService
+
+    await assert_idle(course_id, db)
+    paths = (await db.scalars(
+        select(CourseArtifact.storage_path).where(CourseArtifact.course_id == course_id)
+    )).all()
     repo = CourseRepository(db)
     ok   = await repo.delete(course_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Course not found.")
+    await db.commit()
+
+    try:
+        from services.document_cleanup import invalidate_artifact
+        await invalidate_artifact(course_id, None)   # drops the course's retrieval caches
+    except Exception:
+        logger.warning("Could not clear retrieval caches for deleted course %s", course_id)
+    uploads = UploadService()
+    for p in paths:
+        if not p:
+            continue
+        try:
+            uploads.delete(p)
+        except Exception:
+            logger.warning("Could not delete file of deleted course %s: %s", course_id, p)
+    logger.info("Admin %s deleted course %s (%d files)", user.email, course_id, len(paths))
 
 
 # ═══════════════════════════════════════

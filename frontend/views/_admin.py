@@ -2,7 +2,7 @@
 import streamlit as st
 import pandas as pd
 from utils.session_utils import get_client, safe_api_call, is_admin
-from components.ui_components import empty_state
+from components.ui_components import empty_state, confirm_action
 
 
 def show_admin():
@@ -13,10 +13,13 @@ def show_admin():
         return
 
     client = get_client()
-    tab1, tab2, tab3 = st.tabs(["Users", "Audit Logs", "System Stats"])
+    tab1, tab_c, tab2, tab3 = st.tabs(["Users", "Courses", "Audit Logs", "System Stats"])
 
     with tab1:
         _show_users(client)
+
+    with tab_c:
+        _show_courses(client)
 
     with tab2:
         _show_audit_logs(client)
@@ -177,6 +180,40 @@ def _create_user_form(client):
             # No rerun here: it would hide this message at once. The user list below is read after this form.
             st.success(f"User created with role `{role}`. They log in with the email **{result['email']}** "
                        "(stored in lower case) and the password you typed.")
+
+
+# ── Courses ───────────────────────────────────────────────────────────────────
+
+def _show_courses(client):
+    st.markdown("### Course Management")
+    st.caption("Deleting a course removes its documents, extracted course model, audits, reports and drafts. "
+               "It cannot be undone. A course with a running or paused audit cannot be deleted.")
+
+    data, err = safe_api_call(client.list_courses, skip=0, limit=100)
+    if err:
+        st.error(err); return
+
+    courses = (data or {}).get("courses", [])
+    if not courses:
+        empty_state("No Courses", "Courses appear here after they are created in Documents & upload.")
+        return
+
+    total = (data or {}).get("total", len(courses))
+    st.caption(f"Showing {len(courses)} of {total} courses")
+
+    for c in courses:
+        with st.expander(f"**{c['code']}** — {c['title']}", expanded=False):
+            st.write(f"Documents: {c.get('artifact_count', 0)} | Modules: {c.get('module_count', 0)}")
+            if confirm_action(
+                key=f"del_course_{c['id']}",
+                label="Delete course",
+                message=f"Delete {c['code']} and everything in it? This cannot be undone.",
+            ):
+                _, err = safe_api_call(client.delete_course, c["id"])
+                if err:
+                    st.error(err)
+                else:
+                    st.success(f"Course {c['code']} deleted."); st.rerun()
 
 
 # ── Audit Logs ────────────────────────────────────────────────────────────────

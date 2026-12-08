@@ -19,6 +19,7 @@ Status: Done, In progress, Open. Update this file with every change (see `Rules.
 | Drafts | Built from the objective's wording, grounded in teaching material only, written in the course's language (2026-11-16) |
 | Drafts | One draft per distinct objective or topic with a gap, cap 20 per audit (was 4), four written at a time (2026-11-16; test mode and mocks only) |
 | Upload and reports | Several files per upload with a type guessed from the name (German and English); report pages read the nested findings, show assessment statistics and every check's real reason; admin can set a new password (lifts a lockout) (2026-11-18) |
+| Admin | Admin can delete a course from Admin Panel, Courses tab (two clicks); refused while an audit is running or paused; uploaded files removed from disk (2026-12-08) |
 | Team branch | `testing` merged locally (13 commits); one integration fix; review findings in `DEVELOPMENT_PROGRESS.md` (2026-11-18) |
 | Retrieval speed | Each course's passages and vectors read once and reused until the course changes; cosine search with numpy; reranker scores reused (2026-11-16) |
 | Live model | claude-sonnet-5.5 with gpt-6.1-terra as fallback, chosen after a three-model comparison on the real course (2026-11-16) |

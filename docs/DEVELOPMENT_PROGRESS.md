@@ -434,3 +434,15 @@ Review of the team branch (Sarath's 13 commits), findings for the team:
 **Verified:** see `docs/TESTING_REPORT.md` (2026-11-18). The report page and the login were checked in a browser; the reports page on a test-mode server with the two sample courses and a German course without an exam.
 
 **Not verified:** choosing several files in a browser file dialog (the browser tool cannot open the system file picker; the page and the type guess were checked, the upload loop only through the code); the login issue as the user saw it, since it did not occur here; the merged team code in live mode.
+
+## Admin can delete a course (2026-12-08)
+
+The API already had `DELETE /api/v1/courses/{id}` (admin only), but no page called it, so a course could not be removed from the interface. Added:
+
+- **Admin Panel, new Courses tab.** Lists every course with its document and module counts; "Delete course" asks for a second click ("Delete CA101 and everything in it? This cannot be undone.") as `confirm_action` does elsewhere. Lecturers do not see the Admin Panel, and the API still answers 403 for them.
+- **The delete route** now refuses with 409 while an audit of the course is running, pending or paused (`assert_idle`), commits the delete, clears the course's retrieval caches and removes the uploaded files from disk. Before, the database rows went by cascade but the files stayed in the upload folder. Trace events have no foreign key to the course and are kept, as the append-only log requires.
+
+**Verified:** new `tests/test_course_delete.py` (3 tests: delete with rows and files gone, lecturer gets 403 on their own course, active audit blocks the delete); full suite, see `docs/TESTING_REPORT.md`. On the Docker stack (PostgreSQL) a delete of CA101 inside a rolled-back transaction succeeded through all cascades. The Courses tab was opened in a browser on the Docker stack, the confirmation shown and cancelled.
+
+**Not verified:** an actual delete on PostgreSQL through the page (the user's only course was not deleted); deleting a course with a very large number of passages (the ORM loads the course's documents and passages before deleting them).
+

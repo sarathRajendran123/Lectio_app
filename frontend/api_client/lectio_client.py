@@ -120,6 +120,11 @@ class LectioClient:
             return self._check(c.post(f"{self._base}/api/v1/courses",
                 json=data, headers=self._headers()))
 
+    def delete_course(self, course_id: str) -> None:
+        with _session(TIMEOUT) as c:
+            self._check(c.delete(f"{self._base}/api/v1/courses/{course_id}",
+                headers=self._headers()))
+
     def list_modules(self, course_id: str) -> list:
         with _session(TIMEOUT) as c:
             return self._check(c.get(f"{self._base}/api/v1/courses/{course_id}/modules",

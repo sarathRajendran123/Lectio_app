@@ -389,3 +389,11 @@ One existing test was adjusted: the exact-match assertion on `verify_chain` now 
 Failure found by the full run and fixed: the new intent findings have no source excerpt, and the briefing rule "no evidence is stated as low certainty" (existing test) failed; their certainty text now starts "Low to moderate" and says no excerpt is attached.
 
 Not run in this session: any live-model call (the Division 1 retry, model-review retry and model reassignment were tested with mocked agents and models); PostgreSQL (trigger SQL including the new TRUNCATE trigger is untested there; one test still skipped); a browser check of the Approval Center and workbench changes (the two files compile and their API data is tested); Docker. Not run: live-model evaluation of the new gate, PostgreSQL run of the trace triggers (SQL for PostgreSQL written, untested), browser check of the new workbench sections.
+
+## Update 2026-12-08 (admin course delete)
+
+`LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q` with the change: **413 passed, 8 skipped** in 278 s (Windows, Python 3.13, SQLite, `RUNTIME_MODE=local_test`). No baseline run was taken before the change in this session.
+
+New file `tests/test_course_delete.py` (3 tests): an admin deletes a course with an uploaded document, after which the course, its document rows and its file on disk are gone and a second delete answers 404; a lecturer gets 403 when deleting their own course; a course with a paused audit is not deleted (409) and can be deleted once the audit has ended.
+
+Also checked: on the Docker stack (PostgreSQL) a course delete inside a rolled-back transaction passed all cascades; the Admin Panel Courses tab was opened in a browser and the confirmation shown and cancelled. Not run: a real delete through the page on PostgreSQL.
