@@ -5,7 +5,7 @@ audit actually checks uploaded content against. Without this, "Run Audit"
 has nothing meaningful to compare files to.
 """
 import streamlit as st
-from utils.session_utils import get_client, safe_api_call, is_coordinator_or_above
+from utils.session_utils import get_client, safe_api_call, is_coordinator_or_above, current_course
 from components.ui_components import bloom_chip, empty_state
 
 BLOOM_LEVELS      = ["remember", "understand", "apply", "analyse", "evaluate", "create"]
@@ -13,29 +13,18 @@ ASSESSMENT_TYPES  = ["assignment", "quiz", "exam", "project", "practical"]
 
 
 def show_course_structure():
-    st.title("Course Structure")
-    st.caption(
-        "Add Modules, Weeks/Topics, Learning Objectives (CLOs), and Assessments here. "
-        "The alignment audit compares your uploaded files against **this** data — "
-        "without it, every check either fails immediately or passes trivially."
-    )
+    st.title("Course setup")
+    st.caption("What you intend the course to achieve, and the structure Lectio extracted from your files (objectives, weeks, "
+               "assessments). Every check compares your files against this, so correct anything that was read wrongly.")
     client = get_client()
-
-    # ── Course selector (same pattern as Upload page) ───────────────────────
-    courses_data, err = safe_api_call(client.list_courses)
-    if err:
-        st.error(err); return
-
-    courses = courses_data.get("courses", [])
-    if not courses:
-        empty_state("No Courses Yet", "Create a course from the Upload page first.")
+    course = current_course()
+    if not course:
+        empty_state("No course yet", "Create a course on the Home page first.")
         return
-
-    course_options = {f"{c['code']} — {c['title']}": c["id"] for c in courses}
-    selected_label = st.selectbox("Select Course", list(course_options.keys()))
-    course_id = course_options[selected_label]
-
+    course_id = course["id"]
+    _course_intent(client, course_id)
     st.divider()
+    st.subheader("Course structure")
 
     can_edit = bool(st.session_state.get("user",{}).get("roles"))
     if not can_edit:
@@ -313,3 +302,37 @@ def _show_assessments(client, course_id, can_edit):
                 st.caption(f"Due: Week {a['week_due']}")
             if a.get("description"):
                 st.write(a["description"])
+
+
+def _course_intent(client, course_id):
+    """What the lecturer wants the course to achieve. Every agent works under it; each audit records the version it used."""
+    st.subheader("Course intent")
+    st.caption("Every agent works under this, and each audit records which version it used. Saving adds a new version.")
+    data, _ = safe_api_call(client.workbench, f"courses/{course_id}/intent")
+    current = (data or {}).get("intent") or {}
+    with st.form("intent" + course_id):
+        goals = st.text_area("Goals", value=current.get("goals", ""), placeholder="Students can analyse and compare ...")
+        wanted = st.multiselect("Intended Bloom levels", BLOOM_LEVELS, default=[l for l in current.get("cognitive_levels", []) if l in BLOOM_LEVELS])
+        a, b = st.columns(2)
+        audience = a.text_input("Audience", value=current.get("audience", "") or "")
+        scope = b.text_input("Scope", value=current.get("scope", "") or "")
+        extra = st.text_input("Other constraints", value=current.get("constraints", "") or "")
+        save = st.form_submit_button("Save intent")
+    if save:
+        if not goals.strip():
+            st.warning("Write at least one goal.")
+        else:
+            saved, err = safe_api_call(client.workbench, f"courses/{course_id}/intent", "PUT",
+                                       {"goals": goals, "cognitive_levels": wanted, "audience": audience, "scope": scope, "constraints": extra})
+            if err:
+                st.error(err)
+            else:
+                current = (saved or {}).get("intent") or saved or current
+                st.success("Saved. The next audit uses this version.")
+    if current.get("version"):
+        st.caption(f"Active: version {current['version']}")
+    rules, _ = safe_api_call(client.workbench, f"courses/{course_id}/constraints")
+    if (rules or {}).get("active"):
+        with st.expander("Rules learned from your decisions"):
+            for c in rules["active"]:
+                st.write(f"{c['kind'].title()} ({'this course' if c['scope'] == 'course' else 'all your courses'}): {c['text']}")

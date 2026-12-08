@@ -60,6 +60,7 @@ class StakeholderAgent(BaseAgent):
             f"[Stakeholder] {len(pending)} items queued for approval | "
             f"run={run_id}"
         )
+        self._tell_lecturer(state, pending)
 
         # 4. If nothing to approve → complete workflow
         if not pending:
@@ -78,6 +79,26 @@ class StakeholderAgent(BaseAgent):
             "workflow_status":       WorkflowStatus.WAITING,
             "current_node":          Node.END,   # LangGraph halts here
         }
+
+    def _tell_lecturer(self, state, pending):
+        """The Stakeholder agent is the lecturer's only point of contact: one summary, plus anything only they can decide."""
+        from services.agent_messages import send
+        gaps = [g for r in (state.get("alignment_results") or {}).values() for g in (getattr(r, "gaps", None) or [])]
+        counts = {s: sum(1 for g in gaps if g.severity == s) for s in ("critical", "warning", "info")}
+        cross = state.get("cross_checked") or {}
+        text = (f"The audit found {len(gaps)} point(s): " + ", ".join(f"{n} {s}" for s, n in counts.items() if n) + "." if gaps
+                else "The audit found nothing to raise.")
+        if cross.get("checked"):
+            text += (f" A second agent cross-checked {cross['checked']} serious finding(s): {cross.get('agrees', 0)} confirmed, "
+                     f"{cross.get('disagrees', 0)} disputed; disputed findings were lowered and show both views.")
+        text += (f" {len(pending)} draft(s) wait for your decision; nothing changes in the course until you approve and apply one."
+                 if pending else " No drafts are waiting.")
+        send(self.name, "lecturer", "report", text)
+        for conflict in (state.get("broker_review") or {}).get("possible_conflicts") or []:
+            send(self.name, "lecturer", "escalation",
+                 "Two findings recommend opposite changes to the same item (one says add or raise, the other remove or lower). "
+                 "Only you can decide which applies.", about={"entity_id": conflict.get("entity_id"),
+                                                              "finding_ids": conflict.get("finding_ids")})
 
     # ── Episodic Memory ───────────────────────────────────────────────────────
 

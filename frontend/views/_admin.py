@@ -13,7 +13,7 @@ def show_admin():
         return
 
     client = get_client()
-    tab1, tab_c, tab2, tab3 = st.tabs(["Users", "Courses", "Audit Logs", "System Stats"])
+    tab1, tab_c, tab2, tab3, tab4 = st.tabs(["Users", "Courses", "Audit Logs", "System Stats", "System status"])
 
     with tab1:
         _show_users(client)
@@ -26,6 +26,9 @@ def show_admin():
 
     with tab3:
         _show_system_stats(client)
+
+    with tab4:
+        _show_system_status(client)
 
 
 # ── Users ─────────────────────────────────────────────────────────────────────
@@ -195,7 +198,7 @@ def _show_courses(client):
 
     courses = (data or {}).get("courses", [])
     if not courses:
-        empty_state("No Courses", "Courses appear here after they are created in Documents & upload.")
+        empty_state("No Courses", "Courses appear here after they are created on the Home page.")
         return
 
     total = (data or {}).get("total", len(courses))
@@ -279,3 +282,18 @@ def _show_system_stats(client):
             f"Version: **{health.get('version','')}** | "
             f"Env: **{health.get('env','')}**"
         )
+
+
+def _show_system_status(client):
+    """Mode, models and whether the backend can reach its services."""
+    data, err = safe_api_call(client.workbench, "system/status")
+    if err:
+        st.error(err); return
+    if data.get("mode") == "local_test":
+        st.warning("Test mode: no AI model is called and search matches words only. Set RUNTIME_MODE=live for real results.")
+    for key, value in data.items():
+        with st.container(border=True):
+            st.markdown("**" + key.replace("_", " ").title() + "**"); st.write(value)
+    if st.button("Check service connectivity"):
+        result, probe_error = safe_api_call(client.workbench, "system/probe")
+        st.error(probe_error) if probe_error else st.json(result)

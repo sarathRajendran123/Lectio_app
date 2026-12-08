@@ -44,110 +44,88 @@ if not st.session_state.access_token:
 user  = st.session_state.user or {}
 roles = user.get("roles", [])
 
+from utils.session_utils import get_client, safe_api_call, course_picker, go_to
+
+# The whole workflow is three steps on one course; everything else is setup or administration.
+PAGES = ["Home", "1 · Documents", "2 · Audit", "3 · Drafts", "Course setup"]
+if any(r in roles for r in ["admin", "dept_head"]):
+    PAGES.append("Admin")
+
 with st.sidebar:
     st.markdown("## LECTIO")
-    st.caption(f"**{user.get('full_name','User')}**")
-    st.caption(" ".join(f"`{r}`" for r in roles))
+    st.caption(f"**{user.get('full_name','User')}** · " + ", ".join(roles))
+    course = course_picker(get_client())
     st.divider()
-
-    PAGES = [
-        ("Dashboard",         "dashboard"),
-        ("Documents & upload", "upload"),
-        ("Course workbench", "workbench"),
-        ("Course Structure",  "structure"),
-        ("Knowledge Graph",   "knowledge_graph"),
-        ("Alignment Reports", "reports"),
-        ("Generated Content", "generated"),
-        ("Approval Center",   "approvals"),
-        ("Analytics",         "analytics"),
-        ("System status", "system"),
-    ]
-    if any(r in roles for r in ["admin","dept_head"]):
-        PAGES.append(("Admin Panel","admin"))
-
-    page_keys = {p[0]: p[1] for p in PAGES}
-    if "nav_selection" not in st.session_state:
-        st.session_state["nav_selection"] = list(page_keys)[0]
+    if st.session_state.get("nav_selection") not in PAGES:
+        st.session_state["nav_selection"] = PAGES[0]
     if "nav_redirect" in st.session_state:
-        st.session_state["nav_selection"] = st.session_state.pop("nav_redirect")
-    selected  = st.radio("Navigation", list(page_keys), label_visibility="collapsed", key="nav_selection")
-    page_key  = page_keys[selected]
+        target = st.session_state.pop("nav_redirect")
+        st.session_state["nav_selection"] = target if target in PAGES else PAGES[0]
+    page = st.radio("Navigation", PAGES, label_visibility="collapsed", key="nav_selection")
     st.divider()
     if st.button("Logout", width="stretch"):
         from utils.session_utils import logout
         logout(); st.rerun()
 
 
-def _show_dashboard():
-    from utils.session_utils import get_client, safe_api_call
-    from components.ui_components import empty_state
-    st.caption("LECTIO / ACADEMIC QUALITY WORKSPACE")
-    st.title("Your courses, in alignment")
-    st.write(f"Welcome, {user.get('full_name','User')}. Review evidence, surface gaps, and refine your teaching materials.")
+def _show_home():
+    from views._upload import create_course_form
     client = get_client()
+    st.title("Lectio")
+    st.write("Checks whether what your course promises, teaches, tests and delivers fit together, "
+             "and drafts fixes you decide on. Nothing in your course changes without your approval.")
+    if not course:
+        st.subheader("Create your first course")
+        create_course_form(client)
+        return
+    cid = course["id"]
+    files, _ = safe_api_call(client.list_artifacts, cid)
+    files = (files or {}).get("artifacts", [])
+    reviews, _ = safe_api_call(client.workbench, f"courses/{cid}/file-reviews")
+    reports, _ = safe_api_call(client.list_reports, cid)
+    pending, _ = safe_api_call(client.list_approvals, "pending", cid)
+    done = sum(1 for f in files if f["processing_status"] == "done")
+    st.subheader(f"{course['code']} · {course['title']}")
+    one, two, three = st.columns(3)
+    with one.container(border=True):
+        st.markdown("**1 · Documents**")
+        st.metric("Files ready", f"{done} of {len(files)}")
+        st.caption(f"{len(reviews or {})} file(s) reviewed. Upload the module manual, slides, exams and transcripts, "
+                   "then let Lectio review each file.")
+        if st.button("Open documents", key="home_docs", width="stretch", type="primary" if not files else "secondary"):
+            go_to("1 · Documents")
+    with two.container(border=True):
+        st.markdown("**2 · Audit**")
+        latest = (reports or [])[:4]
+        if latest:
+            when = latest[0]["generated_at"][:16].replace("T", " ")
+            serious = sum((r.get("gap_count") or 0) for r in latest)
+            st.metric("Last audit", when)
+            st.caption(f"{serious} finding(s) across the four checks. The agents cross-check each other before you see them.")
+        else:
+            st.metric("Last audit", "none yet")
+            st.caption("Compares the files with each other in four checks.")
+        if st.button("Open audit", key="home_audit", width="stretch", type="primary" if files and not latest else "secondary"):
+            go_to("2 · Audit")
+    with three.container(border=True):
+        st.markdown("**3 · Drafts**")
+        st.metric("Waiting for you", len(pending or []))
+        st.caption("Suggested objectives, questions and exercises. You approve, edit or reject each one.")
+        if st.button("Open drafts", key="home_drafts", width="stretch", type="primary" if pending else "secondary"):
+            go_to("3 · Drafts")
+    with st.expander("Create another course"):
+        create_course_form(client)
 
-    stats,err = safe_api_call(client.workbench,'dashboard')
-    if err: st.error(err)
-    if stats:
-        columns=st.columns(3)
-        labels={'courses':'Courses','documents_processed':'Documents processed','audits_completed':'Audits finished','pending':'Awaiting review','approved':'Approved drafts','rejected':'Rejected drafts'}
-        for index,(key,label) in enumerate(labels.items()):columns[index%3].metric(label,stats[key])
-    courses_data,_ = safe_api_call(client.list_courses)
-    courses=(courses_data or {}).get('courses',[])
-    pending,_ = safe_api_call(client.list_approvals,'pending')
 
-    st.divider()
-    col_l, col_r = st.columns([2,1])
-
-    with col_l:
-        st.markdown("#### Recent Courses")
-        if not courses:
-            empty_state("No Courses Yet","Go to **Upload Course** to get started.")
-        for c in courses[:5]:
-            a,b,cc = st.columns([3,1,2])
-            a.markdown(f"**{c['code']}** — {c['title'][:40]}")
-            b.caption(c.get("level","") or "")
-            cc.caption(f"{c.get('artifact_count',0)} artefacts")
-            st.divider()
-
-    with col_r:
-        st.markdown("#### Quick Actions")
-        if st.button("Upload Artefact", width="stretch"):
-            st.session_state["nav_redirect"] = "Documents & upload"
-            st.rerun()
-        if st.button("Run Audit", width="stretch"):
-            st.session_state["nav_redirect"] = "Documents & upload"
-            st.rerun()
-        if pending:
-            if st.button(f"Review {len(pending)} Items",
-                          width="stretch", type="primary"):
-                st.session_state["nav_redirect"] = "Approval Center"
-                st.rerun()
-        st.markdown("#### Guide")
-        st.markdown("1. **Upload** course artefacts\n2. **Run Audit** to analyse\n"
-                    "3. **Review** in Approval Center\n4. **Check** reports")
-
-
-if page_key == "dashboard":
-    _show_dashboard()
-elif page_key == "upload":
+if page == "Home":
+    _show_home()
+elif page == "1 · Documents":
     from views._upload import show_upload; show_upload()
-elif page_key == "structure":
-    from views._course_structure import show_course_structure; show_course_structure()
-elif page_key == "knowledge_graph":
-    from views._knowledge_graph import show_knowledge_graph; show_knowledge_graph()
-elif page_key == "reports":
+elif page == "2 · Audit":
     from views._alignment_reports import show_reports; show_reports()
-elif page_key == "generated":
-   from views._generated_content import show_generated_content; show_generated_content()
-elif page_key == "approvals":
+elif page == "3 · Drafts":
     from views._approval_center import show_approval_center; show_approval_center()
-elif page_key == "analytics":
-    from views._analytics import show_analytics; show_analytics()
-elif page_key == "admin":
+elif page == "Course setup":
+    from views._course_structure import show_course_structure; show_course_structure()
+elif page == "Admin":
     from views._admin import show_admin; show_admin()
-
-elif page_key == "workbench":
-    from views._workbench import show_workbench; show_workbench()
-elif page_key == "system":
-    from views._workbench import show_system; show_system()

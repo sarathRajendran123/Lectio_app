@@ -113,15 +113,33 @@ class ContentGenerationAgent(BaseAgent):
         trace.emit("tool_call", {"tool": "draft_plan", "findings_considered": considered, "drafts_planned": len(planned),
                                  "merged": {g.gap_id: merged for g, merged in planned if merged}, "cap": settings.generation_max_items_per_run,
                                  "concurrency": settings.generation_concurrency})
+        # Each draft is asked for by the agent that raised the finding; the drafting agent answers each request.
+        from services.agent_messages import send
+        sources = state.get("gap_sources") or {}
+        labels = {"clo": "a learning objective", "quiz": "quiz questions", "exercise": "an exercise"}
+        for gap in actionable:
+            target = (self._objective(gap, state) or {}).get("text") or self._topic(gap) or gap.description
+            send(sources.get(gap.gap_id, "course_director"), self.name, "draft_request",
+                 f"Please draft {labels.get(DRAFT_TYPE.get(gap.gap_type, 'clo'), 'a fix')} for: {str(target)[:160]}. "
+                 f"Why: {gap.description[:220]}", about={"gap_id": gap.gap_id, "gap_type": gap.gap_type})
         # Drafts are independent model calls: write several at a time; results keep the planned order.
         work = [trace.bind(lambda gap=gap: self._generate_for_gap(gap, course_id, state, preferences)) for gap in actionable]
         with ThreadPoolExecutor(max_workers=max(1, settings.generation_concurrency)) as pool:
             outcomes = list(pool.map(lambda job: job(), work))
-        for item, tokens in outcomes:
+        for gap, (item, tokens) in zip(actionable, outcomes):
+            to = sources.get(gap.gap_id, "course_director")
+            about = {"gap_id": gap.gap_id, "gap_type": gap.gap_type}
             if item:
                 generated.append(item)
+                q = item.review or {}
+                send(self.name, to, "draft_reply",
+                     f"Draft ready: '{(item.title or '')[:80]}'. The Stakeholder's quality check gave {q.get('score', 0):.0%} after "
+                     f"{q.get('attempts', 1)} attempt(s)" + ("." if q.get("passed", True) else
+                     "; it is still below the bar, so it goes to the lecturer with a warning."), about={**about, "draft_id": item.item_id})
             else:
                 failures += 1
+                send(self.name, to, "draft_reply", "I could not write a usable draft for this finding: no attempt produced a "
+                     "grounded draft. The reason is in the technical trace.", about=about)
             total_tokens += tokens
 
         logger.info(f"[Generation] Produced {len(generated)} items ({failures} failed)")

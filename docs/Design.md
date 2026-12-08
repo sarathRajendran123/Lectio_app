@@ -24,7 +24,7 @@ Root size 112.5% (18 px). Headings: h1 2.5 rem, h2 1.9 rem, h3 1.45 rem. Caption
 
 ## Layout
 - Wide layout, content max width 1440 px, sidebar at least 270 px.
-- Sidebar: product name, user and role, page list, logout. Pages in order: Dashboard, Documents & upload, Course workbench, Course Structure, Knowledge Graph, Alignment Reports, Generated Content, Approval Center, Analytics, System status, Admin Panel (admins and department heads).
+- Sidebar: product name, user and role, page list, logout. Course picker, then pages in order: Home, 1 · Documents, 2 · Audit, 3 · Drafts, Course setup, Admin (admins and department heads; holds System status). The numbered pages follow the lecturer's order of work. The Knowledge Graph, Analytics, Generated Content and Workbench pages were removed on 2026-12-08 after supervisor feedback (the graph added nothing a lecturer acts on; the rest moved into the three steps).
 - Navigation between pages keeps selection in session state; quick actions can redirect.
 
 ## Components and states

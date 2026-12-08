@@ -1,5 +1,6 @@
 """Real-browser smoke checks; screenshots stay in disposable local data only."""
 import os
+import re
 import sys
 import time
 import subprocess
@@ -25,17 +26,16 @@ try:
         page=browser.new_page(viewport={'width':1440,'height':1000})
         page.goto('http://127.0.0.1:8511');page.get_by_label('Email',exact=True).fill(os.environ['ADMIN_EMAIL']);page.get_by_label('Password',exact=True).fill(os.environ['ADMIN_PASSWORD'])
         page.get_by_role('button',name='Login',exact=True).click()
-        page.get_by_role('heading',name='Your courses, in alignment').wait_for(timeout=30000)
-        page.screenshot(path=str(root/'data/desktop-dashboard.png'),full_page=True)
-        page.get_by_text('Course workbench',exact=True).click()
-        page.get_by_role('heading',name='Course workbench',exact=True).wait_for()
-        page.get_by_role('tab',name='Create drafts',exact=True).click()
-        page.get_by_label('Purpose and relevant course topic',exact=True).fill('Practice binary search complexity')
-        page.get_by_role('button',name='Generate draft alternatives',exact=True).click()
-        page.get_by_text('Drafts are saved. Review, edit or approve them in Approval Center.',exact=True).wait_for(timeout=30000)
-        page.screenshot(path=str(root/'data/desktop-workbench.png'),full_page=True)
-        page.get_by_text('Approval Center',exact=True).first.click()
-        page.get_by_role('heading',name='Approval Center',exact=True).wait_for()
+        page.get_by_role('heading',name='Lectio',exact=True).wait_for(timeout=30000)
+        page.screenshot(path=str(root/'data/desktop-home.png'),full_page=True)
+        page.get_by_text('3 · Drafts',exact=True).first.click()
+        page.get_by_role('heading',name='3 · Drafts',exact=True).wait_for()
+        page.get_by_role('tab',name='Write a new draft',exact=True).click()
+        page.get_by_label('What should it be about?',exact=True).fill('Practice binary search complexity')
+        page.get_by_role('button',name='Write draft',exact=True).click()
+        page.get_by_text(re.compile("^Saved. Decide on it in 'Waiting for you'")).wait_for(timeout=30000)
+        page.screenshot(path=str(root/'data/desktop-drafts.png'),full_page=True)
+        page.get_by_role('tab',name=re.compile('^Waiting for you')).click()
         page.get_by_role('button',name='Approve',exact=True).first.click()
         page.get_by_role('button',name='Confirm Approval',exact=True).first.click()
         page.wait_for_timeout(500)
@@ -44,11 +44,11 @@ try:
         phone.get_by_label('Email',exact=True).fill(os.environ['ADMIN_EMAIL'])
         phone.get_by_label('Password',exact=True).fill(os.environ['ADMIN_PASSWORD'])
         phone.get_by_role('button',name='Login',exact=True).click()
-        phone.get_by_role('heading',name='Your courses, in alignment').wait_for(timeout=30000)
-        phone.screenshot(path=str(root/'data/mobile-dashboard.png'),full_page=True)
+        phone.get_by_role('heading',name='Lectio',exact=True).wait_for(timeout=30000)
+        phone.screenshot(path=str(root/'data/mobile-home.png'),full_page=True)
         errors=phone.locator('[data-testid="stException"]').count()+page.locator('[data-testid="stException"]').count()
         assert errors==0,'Application displayed a browser exception'
-        print('PASS browser login, dashboard, draft generation, approval and fresh mobile session')
+        print('PASS browser login, home, draft writing, approval and fresh mobile session')
         browser.close()
 finally:
     for process in processes:

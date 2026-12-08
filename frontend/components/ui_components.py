@@ -33,6 +33,12 @@ def severity_badge(severity: str) -> str:
     return severity.title()
 
 
+def severity_chip(severity: str) -> str:
+    """A coloured badge for markdown (not for tables): red critical, orange warning, blue info."""
+    colour = {"critical": "red", "warning": "orange", "info": "blue", "pass": "green"}.get(severity, "gray")
+    return f":{colour}-badge[{(severity or 'unknown').title()}]"
+
+
 def render_gap_table(gaps: list):
     """Render a list of alignment gaps as an interactive table."""
     if not gaps:

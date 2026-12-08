@@ -212,6 +212,7 @@ async def get_report(
         select(AlignmentGapRecord).where(AlignmentGapRecord.report_id == report_id)
     )
     gaps = gaps_result.scalars().all()
+    stored = {g.get("gap_id"): g for g in ((report.findings or {}).get("gaps") or []) if isinstance(g, dict)}
 
     return {
         "id":              str(report.id),
@@ -233,6 +234,7 @@ async def get_report(
                 "score":       float(g.score or 0),
                 "recommendation": g.recommendation,
                 "is_resolved": g.is_resolved,
+                "peer_review": ((stored.get(str(g.id)) or {}).get("detail") or {}).get("peer_review"),
             }
             for g in gaps
         ],

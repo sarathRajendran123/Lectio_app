@@ -110,6 +110,7 @@ def produce(generate: Callable, *, content_type: str, target: str, intent: Optio
     best, best_review, last_error, extra = None, None, None, guidance
     for attempt in range(limit + 1):
         model = models[min(attempt, len(models) - 1)]
+        review = None
         try:
             item = generate(extra, model)
         except Exception as exc:                  # a failed generation is a failed attempt, recorded like any other
@@ -131,6 +132,11 @@ def produce(generate: Callable, *, content_type: str, target: str, intent: Optio
                 break
             reason = "; ".join(review["issues"]) or "score below threshold"
         if attempt < limit:
+            from services.agent_messages import send
+            scored = f"scored {review['score']:.0%}, below the bar of {review['threshold']:.0%}" if review else "produced no draft"
+            send("stakeholder_agent", "content_generation_agent", "revision_request",
+                 f"Attempt {attempt + 1} {scored}. Please write it again and fix: {reason[:400]}",
+                 about={"subject": list(subject) if subject else None})
             next_model = models[min(attempt + 1, len(models) - 1)]
             trace.emit("retry", {"attempt": attempt + 2, "reason": reason, "adjusted_instructions": True,
                                  "switched_model": next_model != model, "next_model": next_model}, subject=subject)

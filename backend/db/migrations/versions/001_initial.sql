@@ -557,6 +557,25 @@ CREATE TABLE IF NOT EXISTS draft_reviews (
 );
 CREATE INDEX IF NOT EXISTS ix_draft_reviews_task_id ON draft_reviews (task_id);
 
+CREATE TABLE IF NOT EXISTS file_reviews (
+    id UUID NOT NULL,
+    course_id UUID NOT NULL,
+    artifact_id UUID NOT NULL,
+    created_by UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    mode VARCHAR(20) NOT NULL,
+    model VARCHAR(200),
+    tokens INTEGER,
+    issue_count INTEGER,
+    result JSONB NOT NULL,
+    PRIMARY KEY (id),
+    FOREIGN KEY(course_id) REFERENCES courses (id) ON DELETE CASCADE,
+    FOREIGN KEY(artifact_id) REFERENCES course_artifacts (id) ON DELETE CASCADE,
+    FOREIGN KEY(created_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS ix_file_reviews_course_id ON file_reviews (course_id);
+CREATE INDEX IF NOT EXISTS ix_file_reviews_artifact_created ON file_reviews (artifact_id, created_at);
+
 -- ═══════════════════════════════════════════════════════════════════════
 -- END OF MIGRATION 001
 -- ═══════════════════════════════════════════════════════════════════════

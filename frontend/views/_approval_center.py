@@ -1,50 +1,122 @@
-"""LECTIO — Approval Center Page"""
+"""Step 3 · Drafts: decide on suggested content, write new drafts, and apply what you approved."""
+import json
 import streamlit as st
-from utils.session_utils import get_client, safe_api_call
+from utils.session_utils import get_client, safe_api_call, current_course
 from components.ui_components import render_citations, render_draft_feedback, bloom_chip, empty_state, status_badge
 
 CONTENT_LABELS = {
-    "clo": "CLO", "quiz": "Quiz", "exercise": "Exercise",
-    "assessment": "Assessment", "description": "Description", "slide_outline": "Slide outline",
+    "clo": "Learning objective", "quiz": "Quiz", "exercise": "Exercise", "assessment": "Assessment",
+    "assessment_suggestion": "Assessment idea", "description": "Module description", "slide_outline": "Slide outline",
 }
 
 
 def show_approval_center():
-    st.title("Approval Center")
+    st.title("3 · Drafts")
+    st.caption("Every draft quotes your course material and was checked by the Stakeholder agent. Nothing changes in your "
+               "course until you approve a draft and then apply it.")
     client = get_client()
-
-    col1, col2, col3 = st.columns(3)
-    status_filter  = col1.selectbox("Filter by Status",
-                                    ["pending", "approved", "rejected", "revised"])
-    courses_data, _ = safe_api_call(client.list_courses)
-    courses          = (courses_data or {}).get("courses", [])
-    course_opts      = {"All Courses": None}
-    course_opts.update({f"{c['code']} — {c['title']}": c["id"] for c in courses})
-    selected_course_label = col2.selectbox("Course", list(course_opts.keys()))
-    course_filter    = course_opts[selected_course_label]
-    projected_course = st.session_state.get("show_projection_for")
-    if projected_course:
-        from views._alignment_reports import render_projection
-        render_projection(client, projected_course, compact=True)
-        st.divider()
-
-    if col3.button("Refresh"):
-        st.rerun()
-
-    items, err = safe_api_call(client.list_approvals, status_filter, course_filter)
+    course = current_course()
+    if not course:
+        st.info("Create a course first."); return
+    cid = course["id"]
+    pending, err = safe_api_call(client.list_approvals, "pending", cid)
     if err:
         st.error(err); return
-    items = items or []
+    pending = pending or []
+    written = st.session_state.pop("drafts_written", None)
+    if written:
+        st.success("Saved. Decide on it in 'Waiting for you': " + "; ".join(f"'{t}'" for t in written))
+    wait, write, apply, history = st.tabs([f"Waiting for you ({len(pending)})", "Write a new draft", "Apply approved drafts", "History"])
+    with wait:
+        projected = st.session_state.get("show_projection_for")
+        if projected == cid:
+            from views._alignment_reports import render_projection
+            render_projection(client, cid, compact=True)
+            st.divider()
+        if not pending:
+            empty_state("Nothing waiting", "Drafts appear here after an audit, or when you draft a fix from a file review or a finding.")
+        for item in pending:
+            _render_approval_card(client, item, "pending")
+    with write:
+        _write_draft(client, cid)
+    with apply:
+        _apply_approved(client, cid)
+    with history:
+        status = st.segmented_control("Status", ["approved", "revised", "rejected"], default="approved", format_func=str.title)
+        items, err = safe_api_call(client.list_approvals, status or "approved", cid)
+        if err:
+            st.error(err)
+        for item in items or []:
+            _render_approval_card(client, item, status or "approved")
+        if not items:
+            st.caption("None yet.")
 
-    if not items:
-        empty_state(f"No {status_filter.title()} Items",
-                    "All generated content will appear here for review."); return
 
-    st.caption(f"Showing **{len(items)}** {status_filter} item(s)")
+def _objectives(client, course_id):
+    modules, _ = safe_api_call(client.list_modules, course_id)
+    found = []
+    for m in modules or []:
+        clos, _ = safe_api_call(client.list_clos, course_id, m["id"]);
+        found.extend(clos or [])
+    return found
+
+
+def _write_draft(client, course_id):
+    st.caption("Ask for new content in your own words. Lectio finds the relevant passages and quotes them in the draft.")
+    objectives = _objectives(client, course_id)
+    with st.form("generate" + course_id):
+        kind = st.selectbox("What do you need?", ["exercise", "quiz", "clo", "slide_outline", "description", "assessment_suggestion"],
+                            format_func=CONTENT_LABELS.get)
+        purpose = st.text_area("What should it be about?", placeholder="An exercise on the complexity of binary search")
+        chosen = st.multiselect("Related learning objectives (optional)", objectives, format_func=lambda o: o["text"][:120])
+        alternatives = st.slider("Alternatives to compare", 1, 3, 1)
+        with st.expander("More options"):
+            constraints = st.text_area("Constraints", placeholder="Level, format, target Bloom level, duration…")
+            profiles, _ = safe_api_call(client.workbench, "system/agent-profiles")
+            styles = st.multiselect("Prompt styles", (profiles or {}).get("prompt_styles", ["conceptual", "applied", "reflective"]), default=["applied"])
+            models = st.multiselect("Model variants", (profiles or {}).get("models", []))
+            depth = st.multiselect("Level of detail", (profiles or {}).get("granularity", ["brief", "standard", "detailed"]), default=["standard"])
+        submit = st.form_submit_button("Write draft", type="primary")
+    if submit:
+        if len(purpose.strip()) < 8:
+            st.warning("Describe what the draft should be about in a few words."); return
+        with st.spinner("Finding the relevant passages and writing…"):
+            result, err = safe_api_call(client.workbench, f"courses/{course_id}/generate", "POST", {
+                "content_type": kind, "purpose": purpose, "constraints": constraints, "objective_ids": [o["id"] for o in chosen],
+                "alternatives": alternatives, "models": models, "prompt_styles": styles or ["applied"], "granularity": depth or ["standard"]})
+        if err:
+            st.error(err)
+        else:
+            # Rerun so the 'Waiting for you' tab and its count include the new draft straight away.
+            st.session_state["drafts_written"] = [item.get("title") or "Draft" for item in result or []]
+            st.rerun()
+
+
+def _apply_approved(client, course_id):
+    st.caption("Applying adds an approved draft to the course model (a new objective, a module description or an assessment). "
+               "Your uploaded files never change. Run the audit again afterwards for a verified score.")
+    approved, err = safe_api_call(client.list_approvals, "approved", course_id)
+    if err:
+        st.error(err); return
+    if not approved:
+        st.info("No approved drafts yet."); return
+    item = st.selectbox("Approved draft", approved, format_func=lambda i: f"{CONTENT_LABELS.get(i.get('content_type'), '')}: {i.get('title') or i['id']}")
+    modules, _ = safe_api_call(client.list_modules, course_id)
+    module = st.selectbox("Add it to module", modules or [None], format_func=lambda m: m["title"] if m else "Create a module in Course setup first")
+    text = st.text_area("Objective wording (for objectives only; must come from the approved draft)",
+                        value=item.get("content", "") if item.get("content_type") == "clo" else "")
+    if st.button("Apply to course model", type="primary"):
+        result, err = safe_api_call(client.workbench, f"approvals/{item['id']}/apply", "POST",
+                                    {"module_id": module["id"] if module else None, "outcome_text": text or None})
+        st.error(err) if err else st.success("Applied. Run the audit again to see the effect.")
     st.divider()
-
-    for item in items:
-        _render_approval_card(client, item, status_filter)
+    if st.button("Prepare evidence and decision export"):
+        export, err = safe_api_call(client.workbench, f"courses/{course_id}/export")
+        if err:
+            st.error(err)
+        else:
+            st.download_button("Download (JSON)", json.dumps(export, indent=2, ensure_ascii=False), file_name="lectio-course-export.json",
+                               mime="application/json")
 
 
 def _render_approval_card(client, item: dict, status_filter: str):

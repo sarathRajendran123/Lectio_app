@@ -32,6 +32,9 @@ Status: Done, In progress, Open. Update this file with every change (see `Rules.
 | Load test | `scripts/load_test.py`; 20 simulated users on one process and SQLite without errors |
 | Quality | 292 tests passing (416 on SQLite, 2026-11-18); live provider and German retrieval checks recorded |
 | Safety tests | Every endpoint checked for login and course isolation; approval transitions; parallel audit starts and applies; upload and model-output fuzzing; injected instructions in a document; cancel; restart recovery (`tests/test_phase2_resilience.py`, `tests/test_phase2_access.py`) |
+| Interface | Five pages in working order (Home, Documents, Audit, Drafts, Course setup); knowledge graph, analytics and workbench pages removed (supervisor feedback, 2026-12-08) |
+| File review | "Review this file" on the Documents page: per-file points with why, evidence and a draft button; model review in live mode (2026-12-08) |
+| Agent communication | Agents send each other messages in the trace; cross-check of serious findings; conversation view on the Audit page (2026-12-08) |
 | Docs | PRD, Architecture, Design, Rules, Memory, Tasks, roadmap, progress, security checklist, testing report, schema, release checklist |
 
 ## Open
@@ -41,6 +44,7 @@ Status: Done, In progress, Open. Update this file with every change (see `Rules.
 | Done 2026-11-13 | PostgreSQL rehearsal | whole suite passes on PostgreSQL 15 (299); three defects found and fixed |
 | High | First run of `.github/workflows/ci.yml` | written without access to GitHub Actions |
 | High | Evaluation with real MAAI course materials | labels and metrics: `docs/EVALUATION.md` |
+| High | Run the file review and the cross-check once in live mode on the team's machine before 13 Jan | only test mode verified (2026-12-08) |
 | High | Run the Paperclip set-up on the team's Windows machine with Lectio in live mode, before the December meeting | done here on Linux in test mode (2026-11-20); steps in `docs/PAPERCLIP.md` |
 | High | Record the supervisor's confirmation that option B meets the exposé | `docs/PAPERCLIP.md`, last section |
 | Low | Paperclip in `authenticated` mode with a board key; scheduled audits through Paperclip routines | not needed for a local demo |

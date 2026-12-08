@@ -115,6 +115,18 @@ async def run_trace(run_id: UUID, event_type: Optional[str] = None, user=Depends
     return {"run_id": str(run_id), "integrity": await trace.verify_chain(db, str(run_id)), "events": [trace.to_dict(r) for r in rows]}
 
 
+@router.get("/runs/{run_id}/conversation")
+async def run_conversation(run_id: UUID, user=Depends(get_current_user), db=Depends(get_db, scope="function")):
+    """The messages the agents exchanged during one audit, oldest first, from the tamper-evident trace."""
+    from services.agent_messages import as_conversation
+    run = await _run_course(db, run_id)
+    await _assert_course_access(run.course_id, user, db)
+    rows = (await db.scalars(select(TraceEvent).where(TraceEvent.chain_key == str(run_id), TraceEvent.event_type == "agent_message")
+                             .order_by(TraceEvent.seq))).all()
+    return {"run_id": str(run_id), "integrity": await trace.verify_chain(db, str(run_id)),
+            "messages": as_conversation([trace.to_dict(r) for r in rows])}
+
+
 @router.get("/runs/{run_id}/trace/verify")
 async def verify_run_trace(run_id: UUID, user=Depends(get_current_user), db=Depends(get_db, scope="function")):
     run = await _run_course(db, run_id)

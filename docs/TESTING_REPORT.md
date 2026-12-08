@@ -412,3 +412,16 @@ Not run in this session: any live-model call (the Division 1 retry, model-review
 New file `tests/test_course_delete.py` (3 tests): an admin deletes a course with an uploaded document, after which the course, its document rows and its file on disk are gone and a second delete answers 404; a lecturer gets 403 when deleting their own course; a course with a paused audit is not deleted (409) and can be deleted once the audit has ended.
 
 Also checked: on the Docker stack (PostgreSQL) a course delete inside a rolled-back transaction passed all cascades; the Admin Panel Courses tab was opened in a browser and the confirmation shown and cancelled. Not run: a real delete through the page on PostgreSQL.
+
+## Update 2026-12-08 (file review, agent communication, simpler interface)
+
+`LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`: **440 passed, 6 skipped** in 203 s (Linux, Python 3.13, SQLite, `RUNTIME_MODE=local_test`).
+
+New files:
+- `tests/test_file_review.py` (7): plan file review (vague and low-level objectives, objectives never taught); slide review finds a section that serves no objective; exam review finds a question about something never taught; latest review per file; a file of another course answers 404; a model point citing an unknown passage is dropped; a failing model leaves the rule checks standing.
+- `tests/test_agent_communication.py` (6): the conversation of a run is complete and the chain verifies; the cross-check lowers a disputed finding to info and keeps a confirmed one as warning; every draft request gets a reply; the log analysis counts the messages; a failed draft produces a revision request; a dismissed finding is not cross-checked.
+
+Changed tests:
+- `tests/test_phase1_governance.py`: the quality-gate event order now has an `agent_message` (the revision request) between `quality_check` and `retry`; the test also checks the message text.
+- `tests/test_audit_status_poll.py`: reads the status messages from the new Audit page (`_alignment_reports.py`) instead of the removed workbench page.
+- `scripts/check_browser.py`: follows the new page and button names.

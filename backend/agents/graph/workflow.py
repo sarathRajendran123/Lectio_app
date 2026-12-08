@@ -136,6 +136,17 @@ def execute_agent(agent, state, dimension=None):
                 'basis':'model_review' if gap.gap_type.startswith('live_') else 'rule_based_check',
                 'evidence_chunk_ids':list(gap.evidence_chunk_ids or [])[:8],'affected_entity_type':gap.affected_entity_type,
                 'affected_entity_id':gap.affected_entity_id,'previously_dismissed_by':gap.dismissed_by},subject=('gap',gap.gap_id))
+        from services.agent_messages import send
+        counts={s:sum(1 for g in result.gaps if g.severity==s) for s in ('critical','warning','info')}
+        reason=(result.findings or {}).get('reason') or (result.findings or {}).get('error')
+        if error:
+            report=f"My check failed after {(result.findings or {}).get('attempts',1)} attempt(s): {error[:200]}"
+        elif reason and result.status in ('needs_review','failed') and not result.gaps:
+            report=f"I could not score this check: {str(reason)[:220]}"
+        else:
+            report=(f"Done: score {result.overall_score:.0%} ({result.status.replace('_',' ')}), {len(result.gaps)} finding(s)"
+                    +(": "+", ".join(f"{n} {s}" for s,n in counts.items() if n) if result.gaps else "")+".")
+        send(agent.name,'course_director','report',report,about={'dimension':dimension})
         trace.emit('agent_decision',{'decision':'dimension_assessed','score':result.overall_score,'status':result.status,
             'findings':len(result.gaps),'not_assessable_reason':(result.findings or {}).get('reason'),
             'model_review':'failed' if (result.findings or {}).get('live_review_error') else 'done' if (result.findings or {}).get('live_review') else 'not_run'})

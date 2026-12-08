@@ -54,6 +54,7 @@ class AlignmentGap:
     recommendation:      str
     evidence_chunk_ids:  List[str] = field(default_factory=list)
     dismissed_by:        Optional[str] = None   # id of the lecturer constraint that dismissed this finding earlier
+    detail:              dict = field(default_factory=dict)   # e.g. the exam question; the cross-check's answer (services/peer_review.py)
 
     def to_dict(self) -> dict:
         return self.__dict__.copy()
@@ -167,6 +168,8 @@ class LectioWorkflowState(TypedDict, total=False):
 
     # Consolidated gaps (merged by Course Director)
     all_gaps:        List[AlignmentGap]
+    cross_checked:   dict             # summary of the cross-check round (services/peer_review.py), once it has run
+    gap_sources:     Dict[str, str]   # finding id -> agent that raised it (for draft requests)
 
     # Generation outputs
     generated_items: List[GeneratedContentItem]

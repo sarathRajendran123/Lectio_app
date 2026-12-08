@@ -1,36 +1,33 @@
+"""The Audit page's status line: an active audit keeps updating, a finished one says what happened and where to look.
+
+The page refreshes an active audit by itself (a Streamlit fragment) and stops once the status is final; this tests the
+message for each status without starting Streamlit."""
 import ast
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 
-@pytest.mark.parametrize('status,expected', [
-    ('needs_review', 'finished with issues requiring review'),
-    ('cancelled', 'was cancelled'),
-    ('completed', 'Audit complete'),
-])
-def test_terminal_audit_status_stops_polling_and_shows_message(status, expected):
-    source = Path('frontend/views/_upload.py').read_text(encoding='utf-8')
+def _status_message():
+    source = Path('frontend/views/_alignment_reports.py').read_text(encoding='utf-8')
     module = ast.parse(source)
-    node = next(n for n in module.body if isinstance(n, ast.FunctionDef) and n.name == '_poll_run')
-    messages = []
-    calls = []
-    class Placeholder:
-        def container(self): return self
-        def __enter__(self): return self
-        def __exit__(self, *_): pass
-    st = SimpleNamespace(empty=lambda: Placeholder(),
-                         info=lambda m: messages.append(m),
-                         warning=lambda m: messages.append(m),
-                         success=lambda m: messages.append(m),
-                         error=lambda m: messages.append(m))
-    def fetch(*_):
-        calls.append(1)
-        return {'status': status, 'total_tokens': 0}, None
-    ns = {'st': st, 'time': SimpleNamespace(sleep=lambda _: None),
-          'safe_api_call': fetch, 'status_badge': lambda s: s}
-    exec(compile(ast.Module(body=[node], type_ignores=[]), '<test>', 'exec'), ns)
-    ns['_poll_run'](SimpleNamespace(get_run_status=lambda *_: None), 'run')
-    assert len(calls) == 1
-    assert any(expected in message for message in messages)
+    nodes = [n for n in module.body if (isinstance(n, ast.FunctionDef) and n.name == 'run_status_message')
+             or (isinstance(n, ast.Assign) and any(getattr(t, 'id', None) == 'ACTIVE' for t in n.targets))]
+    ns = {}
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), '<test>', 'exec'), ns)
+    return ns['run_status_message'], ns['ACTIVE']
+
+
+@pytest.mark.parametrize('status,level,expected', [
+    ('needs_review', 'warning', 'need your review'),
+    ('cancelled', 'warning', 'was cancelled'),
+    ('completed', 'success', 'Audit complete'),
+    ('waiting_for_human', 'success', '3 · Drafts'),
+    ('failed', 'error', 'boom'),
+    ('paused', 'info', 'continue'),
+])
+def test_each_audit_status_has_a_message_and_only_running_states_keep_refreshing(status, level, expected):
+    message, active = _status_message()
+    got_level, text = message({'status': status, 'error_message': 'boom' if status == 'failed' else None})
+    assert got_level == level and expected in text
+    assert (status in active) == (status in ('running', 'pending', 'paused'))

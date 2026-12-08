@@ -149,7 +149,8 @@ class ContentAssessmentAlignmentAgent(BaseAgent):
                 gaps.append(AlignmentGap(str(uuid.uuid4()),"assessment_weak_support","warning",
                     f"{label} has weak support in the supplied teaching materials. Confirm missing documents and independent-study expectations before changing it.{quoted}",
                     "assessment",assessment.get("id"),round(best_score,4),
-                    "Review the cited materials and the intended assessment scope.",[c.chunk_id for c in chunks[:3]]))
+                    "Review the cited materials and the intended assessment scope.",[c.chunk_id for c in chunks[:3]],
+                    detail={"question":text[:400]} if number else {}))
 
             # Bloom level check. Lecture prose rarely uses the verbs of the level it prepares for, so a question whose
             # level a stated objective on the same subject asks for is not reported.

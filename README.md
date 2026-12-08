@@ -40,15 +40,13 @@ This mode stores data in `data/lectio.db` and uploads in `data/uploads`. It uses
 
 ## Lecturer workflow
 
-1. Create a course in **Documents & upload** and upload documents with their correct artefact category.
-2. Wait until each document reports `done`, or inspect its error and retry.
-3. Open **Course workbench → Sources & model** to inspect exact extracted chunks. Extract learning-objective candidates and assessment text. Review objective wording and Bloom levels.
-4. Enter planned weeks and topics in **Course Structure**. Automatic schedule inference is intentionally not claimed.
-5. Run an audit in the workbench; refresh progress or cancel. Inspect all four dimensions, the outcome coverage matrix, source excerpts and limitations.
-6. Use **Create drafts** for objectives, exercises, quizzes, module descriptions and targeted improvements. Select outcomes, specify constraints and compare up to three alternatives.
-7. In **Approval Center**, edit, approve or reject. An edited draft remains `revised` until explicitly approved. Original drafts and decision history are retained.
-8. Optionally apply an explicitly approved draft to the course model from **Review & export**, then rerun alignment. Original source documents remain preserved.
-9. Export the course's reports, evidence and accepted/rejected proposals from **Review & export**.
+The sidebar has a course picker and five pages: **Home**, **1 · Documents**, **2 · Audit**, **3 · Drafts** and **Course setup** (plus **Admin** for admins and department heads).
+
+1. **Home** shows the three steps and where the course stands. Create a course there.
+2. **1 · Documents**: upload files with their type and wait until each is ready. Press **Review this file** on any file: Lectio checks that one file against the course plan and lists where it falls short, why (with the passages it read) and whether new content would fix it. Points that need new content have a **Draft a …** button.
+3. **2 · Audit**: press **Run audit**. The four checking agents report to the Course Director, cross-check each other's serious findings, and the drafting agent writes fixes. **What to fix** lists every finding with its evidence; **How the agents worked it out** shows the messages the agents sent each other.
+4. **3 · Drafts**: approve, edit or reject drafts, write a new one, and apply approved drafts to the course model. Your uploaded files never change.
+5. **Course setup**: the course intent (goals, intended Bloom levels, audience) and the structure Lectio read from your files (objectives, weeks, assessments). Correct anything that was read wrongly, then audit again.
 
 Supported formats: PDF, DOCX, PPTX, Markdown, UTF-8 TXT, VTT. Corrupt/encrypted PDFs and invalid or active Office archives fail safely. OCR needs the optional Python `pytesseract` package and a Tesseract executable; empty scans without successful OCR remain errors.
 

@@ -1,0 +1,109 @@
+"""Agents talk to each other: assignments and reports, a cross-check round, draft requests and revision requests.
+
+The sample course has an objective (dynamic programming) that is neither taught nor answered by teaching material,
+and two exam questions that are taught in other words. The cross-check must lower the second kind and confirm the first.
+"""
+import time
+from types import SimpleNamespace
+
+from test_file_review import _course
+
+
+def _audit(client, headers):
+    course, ids = _course(client, headers)
+    run = client.post(f'/api/v1/courses/{course}/run-audit', headers=headers).json()['run_id']
+    for _ in range(600):
+        if client.get('/api/v1/runs/' + run, headers=headers).json()['status'] not in ('running', 'pending'):
+            break
+        time.sleep(.1)
+    return course, run
+
+
+def test_an_audit_is_a_conversation_every_question_gets_an_answer_and_the_log_is_intact(client, headers):
+    course, run = _audit(client, headers)
+    conv = client.get(f'/api/v1/runs/{run}/conversation', headers=headers).json()
+    assert conv['integrity']['valid']
+    messages = conv['messages']
+    kinds = {m['kind'] for m in messages}
+    assert {'task_assignment', 'report', 'broadcast', 'question', 'answer', 'update'} <= kinds
+    assert all(m['text'] for m in messages)
+    reports = [m for m in messages if m['kind'] == 'report' and m['to'] == 'course_director']
+    assert {m['from'] for m in reports} == {'metadata_content_agent', 'content_assessment_agent', 'metadata_assessment_agent', 'content_delivery_agent'}
+    questions = {m['id'] for m in messages if m['kind'] == 'question'}
+    answers = [m for m in messages if m['kind'] == 'answer']
+    assert questions and questions == {a['reply_to'] for a in answers}
+    assert all(a['verdict'] in ('agrees', 'disagrees') for a in answers)
+    for q in [m for m in messages if m['kind'] == 'question']:
+        assert q['from'] != q['to']                                   # a finding is checked by another agent
+    final = [m for m in messages if m['to'] == 'lecturer']
+    assert final and 'cross-checked' in final[0]['text']
+
+
+def test_the_cross_check_lowers_findings_another_agent_can_disprove_and_keeps_the_rest(client, headers):
+    course, run = _audit(client, headers)
+    reports = {r['report_type']: client.get('/api/v1/reports/' + r['id'], headers=headers).json()
+               for r in client.get(f'/api/v1/courses/{course}/reports', headers=headers).json() if r['run_id'] == run}
+    weak = [g for g in reports['content_assessment']['gaps'] if g['gap_type'] == 'assessment_weak_support']
+    binary = next(g for g in weak if 'binary search' in g['description'])
+    dynamic = next(g for g in weak if 'subsequence' in g['description'])
+    assert binary['peer_review']['verdict'] == 'disagrees' and binary['severity'] == 'info'
+    assert binary['peer_review']['severity_before'] == 'warning' and binary['peer_review']['evidence_chunk_ids']
+    assert dynamic['peer_review']['verdict'] == 'agrees' and dynamic['severity'] == 'warning'
+    untaught = next(g for g in reports['metadata_content']['gaps'] if g['gap_type'] == 'clo_not_covered')
+    assert untaught['peer_review']['by'] == 'content_assessment_agent' and untaught['peer_review']['verdict'] == 'agrees'
+
+
+def test_draft_requests_come_from_the_agent_that_raised_the_finding_and_each_gets_a_reply(client, headers):
+    course, run = _audit(client, headers)
+    messages = client.get(f'/api/v1/runs/{run}/conversation', headers=headers).json()['messages']
+    requests = [m for m in messages if m['kind'] == 'draft_request']
+    replies = [m for m in messages if m['kind'] == 'draft_reply']
+    assert requests and all(r['to'] == 'content_generation_agent' and r['from'].endswith('_agent') for r in requests)
+    for r in requests:
+        reply = next(x for x in replies if x['about']['gap_id'] == r['about']['gap_id'])
+        assert reply['to'] == r['from']
+
+
+def test_the_log_analysis_counts_only_assignments_as_delegation_and_summarises_the_conversation(client, headers):
+    course, run = _audit(client, headers)
+    analysis = client.get(f'/api/v1/runs/{run}/trace/analysis', headers=headers).json()
+    assert analysis['delegation']['steps_without_assignment'] == [] and analysis['delegation']['assigned_more_than_once'] == {}
+    talk = analysis['communication']
+    assert talk['questions_without_answer'] == 0 and talk['draft_requests_without_reply'] == 0
+    assert talk['cross_check_answers'].get('disagrees', 0) >= 2 and talk['by_kind']['question'] == sum(talk['cross_check_answers'].values())
+
+
+def test_a_weak_draft_is_sent_back_with_the_reasons(monkeypatch):
+    from services import agent_messages, stakeholder_gate
+    sent = []
+    monkeypatch.setattr(agent_messages, 'send', lambda *a, **k: sent.append((a, k)))
+    monkeypatch.setattr(stakeholder_gate.settings, 'quality_max_retries', 1)
+    drafts = iter([SimpleNamespace(content='Too short.', citations=[], model='m', tokens_used=1),
+                   SimpleNamespace(content='Explain how binary search halves a sorted array and why it needs log n steps; '
+                                   'use the 64-entry example from the slides.', citations=[{'chunk_id': 'c1', 'quote': 'x'}], model='m', tokens_used=1)])
+    stakeholder_gate.produce(lambda extra, model: next(drafts), content_type='exercise', target='binary search', intent=None,
+                             constraint_ids=[], rejected_fingerprints=set())
+    (sender, recipient, kind, text), _ = sent[0]
+    assert (sender, recipient, kind) == ('stakeholder_agent', 'content_generation_agent', 'revision_request')
+    assert 'below the bar' in text and 'fix' in text
+
+
+def test_the_cross_check_never_lowers_a_dismissed_finding_and_answers_every_question(monkeypatch):
+    from agents.graph.state import AlignmentGap, AlignmentResult
+    from services import peer_review
+    sent = []
+    monkeypatch.setattr(peer_review, 'send', lambda *a, **k: sent.append((a, k)) or f'msg{len(sent)}')
+    gap = lambda kind, entity=None, **kw: AlignmentGap('g-' + kind, kind, 'warning', kw.get('desc', 'x'), 'clo', entity, .2, 'r', [], **{k: v for k, v in kw.items() if k != 'desc'})
+    taught = AlignmentResult('metadata_content_agent', 'metadata_content', .8, 'pass', [],
+                             {'clo_scores': [{'code': 'LO1', 'text': 'Explain binary search on sorted arrays', 'score': .9, 'evidence_chunk_ids': ['c9']}]})
+    tested = AlignmentResult('content_assessment_agent', 'content_assessment', .4, 'fail',
+                             [gap('assessment_weak_support', detail={'question': 'Explain binary search on a sorted array of 64 entries.'})])
+    assessed = AlignmentResult('metadata_assessment_agent', 'metadata_assessment', .5, 'warning', [gap('clo_not_assessed', 'o1', dismissed_by='rule-1')])
+    state = {'run_id': 'r', 'course_id': 'c', 'modules': [{'clos': [{'id': 'o1', 'code': 'LO1', 'text': 'Explain binary search on sorted arrays'}]}],
+             'assessments': [], 'alignment_results': {'metadata_content': taught, 'content_assessment': tested, 'metadata_assessment': assessed}}
+    summary = peer_review.cross_check(state)
+    assert summary == {'checked': 1, 'agrees': 0, 'disagrees': 1, 'lowered': 1}
+    assert tested.gaps[0].severity == 'info' and tested.gaps[0].detail['peer_review']['evidence_chunk_ids'] == ['c9']
+    assert assessed.gaps[0].severity == 'warning' and 'peer_review' not in assessed.gaps[0].detail   # the lecturer's dismissal stands
+    kinds = [a[2] for a, _ in sent]
+    assert kinds.count('question') == kinds.count('answer') == 1

@@ -79,3 +79,34 @@ def logout():
     except Exception:
         pass
     st.session_state.clear()
+
+
+def course_picker(client):
+    """The one course choice for every page, shown in the sidebar. Returns the chosen course (dict) or None.
+    A page that creates a course sets st.session_state['next_course'] to its id before rerunning; it is selected here."""
+    st = _st()
+    data, err = safe_api_call(client.list_courses)
+    courses = (data or {}).get("courses", []) if not err else []
+    if not courses:
+        st.session_state.pop("course", None)
+        return None
+    by_id = {c["id"]: c for c in courses}
+    wanted = st.session_state.pop("next_course", None)
+    if wanted in by_id:
+        st.session_state["course_pick"] = wanted
+    elif st.session_state.get("course_pick") not in by_id:
+        st.session_state["course_pick"] = courses[0]["id"]
+    chosen = st.selectbox("Course", list(by_id), key="course_pick", format_func=lambda i: f"{by_id[i]['code']} · {by_id[i]['title']}")
+    st.session_state["course"] = by_id[chosen]
+    return by_id[chosen]
+
+
+def current_course():
+    return _st().session_state.get("course")
+
+
+def go_to(page: str):
+    """Switch to another page (by its menu label) on the next run."""
+    st = _st()
+    st.session_state["nav_redirect"] = page
+    st.rerun()

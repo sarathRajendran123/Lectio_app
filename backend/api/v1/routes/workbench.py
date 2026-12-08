@@ -439,3 +439,32 @@ async def agent_profiles(user=Depends(get_current_user)):
             ('content_generation_agent','Generate schema-validated, source-linked draft alternatives'),
             ('stakeholder_agent','Rank and consolidate findings, flag conflicts and retain lecturer decisions')]],
         'mode':settings.runtime_mode,'notice':'Model availability must be checked against the configured provider account.'}
+
+
+@router.post('/courses/{course_id}/artifacts/{artifact_id}/review')
+async def review_one_file(course_id:UUID,artifact_id:UUID,user=Depends(get_current_user),db=Depends(get_db, scope="function")):
+    """Review one processed file on its own: what is weak or missing in it, whether new content is needed, and why.
+    Rule checks always; one model review in live mode. Changes nothing in the course; the result is stored."""
+    await _assert_course_access(course_id,user,db)
+    artifact=await db.get(CourseArtifact,artifact_id)
+    if not artifact or artifact.course_id!=course_id:raise HTTPException(404,'File not found in this course.')
+    if artifact.processing_status!='done':
+        raise HTTPException(409,'This file has not been processed successfully yet; review it once its status is done.')
+    from services import file_review
+    result=await file_review.run(db,str(course_id),artifact,user.id)
+    await db.commit()
+    return result
+
+
+@router.get('/courses/{course_id}/file-reviews')
+async def latest_file_reviews(course_id:UUID,user=Depends(get_current_user),db=Depends(get_db, scope="function")):
+    """The newest review of each file in the course, keyed by file id."""
+    await _assert_course_access(course_id,user,db)
+    from db.models.file_review import FileReview
+    rows=(await db.scalars(select(FileReview).where(FileReview.course_id==course_id).order_by(FileReview.created_at.desc()))).all()
+    latest={}
+    for row in rows:
+        key=str(row.artifact_id)
+        if key not in latest:
+            latest[key]={**(row.result or {}),'review_id':str(row.id),'reviewed_at':row.created_at.isoformat() if row.created_at else None}
+    return latest

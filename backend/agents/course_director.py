@@ -69,7 +69,13 @@ class CourseDirectorAgent(BaseAgent):
         completed = set(state.get("alignment_results", {}).keys())
         # Merge before routing, otherwise generation is skipped on the fourth report.
         if len(completed) == 4:
+            if not state.get("cross_checked"):
+                # Agents check each other's serious findings with their own results before anything is merged or drafted.
+                from services.peer_review import cross_check
+                updates["cross_checked"] = cross_check(state) or {"checked": 0}
             updates["all_gaps"] = self._merge_gaps(state.get("alignment_results", {}))
+            updates["gap_sources"] = {g.gap_id: r.agent_name for r in state.get("alignment_results", {}).values()
+                                      if isinstance(r, AlignmentResult) for g in r.gaps}
             state = {**state, **updates}
         next_node  = self._route(completed, state)
         updates["current_node"] = next_node
@@ -95,11 +101,24 @@ class CourseDirectorAgent(BaseAgent):
 
         from services import trace
         from services.intent import ref as intent_ref
-        trace.emit("agent_message", {"from": self.name, "to": next_node, "kind": "task_assignment",
-                                     "intent": intent_ref(state.get("course_intent")),
-                                     "constraint_ids": [c["id"] for c in state.get("lecturer_constraints") or []],
-                                     "completed_dimensions": sorted(completed), "iteration": iteration},
-                   run_id=state.get("run_id"), course_id=state.get("course_id"), agent=self.name)
+        from services.agent_messages import send
+        serious = sum(1 for g in state.get("all_gaps") or [] if isinstance(g, AlignmentGap) and g.severity in ("critical", "warning"))
+        intent = state.get("course_intent") or {}
+        under = f" Work under the course intent (version {intent.get('version')})." if intent else ""
+        text = {
+            Node.META_CONTENT: "Please check whether each learning objective is taught in the slides, readings and transcripts.",
+            Node.CONTENT_ASSESSMENT: "Please check whether each exam question is supported by the teaching material.",
+            Node.META_ASSESSMENT: "Please check whether each learning objective is tested by an exam question.",
+            Node.CONTENT_DELIVERY: "Please check whether the planned topics have material, and compare transcripts with the plan.",
+            Node.CONTENT_GENERATION: f"The cross-check is done and {serious} serious finding(s) remain. Please write drafts "
+                                     "where new content can fix one; the agent that raised each finding sends you its request.",
+            Node.STAKEHOLDER: "Please sort all findings and drafts, check what needs the lecturer, and prepare the report.",
+        }.get(next_node, "All steps are done; the run ends.")
+        send(self.name, next_node, "task_assignment", text + (under if next_node not in (Node.END, Node.STAKEHOLDER) else ""),
+             extra={"intent": intent_ref(state.get("course_intent")),
+                    "constraint_ids": [c["id"] for c in state.get("lecturer_constraints") or []],
+                    "completed_dimensions": sorted(completed), "iteration": iteration},
+             run_id=state.get("run_id"), course_id=state.get("course_id"))
         logger.info(f"[Director] Routing → {next_node} (iteration {iteration})")
         return {**state, **updates}
 

@@ -72,13 +72,15 @@ def analyse_run(events: list) -> dict:
         observations.append(f"{missing} agent event(s) carry no course intent (most: {worst[0][0]}, {worst[0][1]}, {worst[1]}).")
 
     # ── delegation ───────────────────────────────────────────────────────────
-    messages = [e for e in events if e["event_type"] == "agent_message"]
+    talk = [e for e in events if e["event_type"] == "agent_message"]
+    # Only task assignments delegate work; reports, cross-check questions and draft requests are conversation (below).
+    messages = [e for e in talk if (e["payload"].get("kind") or "task_assignment") == "task_assignment"]
     edges = Counter((e["payload"].get("from"), e["payload"].get("to")) for e in messages)
     assigned = Counter()
     unassigned = []
     steps = Counter()
     for event in events:
-        if event["event_type"] == "agent_message":
+        if event["event_type"] == "agent_message" and (event["payload"].get("kind") or "task_assignment") == "task_assignment":
             assigned[event["payload"].get("to")] += 1
         elif event["event_type"] == "agent_start":
             steps[event["agent"]] += 1
@@ -151,8 +153,28 @@ def analyse_run(events: list) -> dict:
         observations.append(f"{quality['drafts_queued_below_threshold']} draft(s) reached the lecturer below the quality threshold (shown with a warning).")
     if finished is None:
         observations.append("The log has no closing run_finished event.")
-    return {"run": run, "goal_propagation": propagation, "delegation": delegation, "traceability": traceability, "quality_loop": quality,
-            "observations": observations}
+    # ── communication between agents ─────────────────────────────────────────
+    kinds = Counter(e["payload"].get("kind") or "task_assignment" for e in talk)
+    answers = [e["payload"] for e in talk if e["payload"].get("kind") == "answer"]
+    asked = {e.get("id") for e in talk if e["payload"].get("kind") == "question"}
+    replied = {a.get("reply_to") for a in answers}
+    requests = [e for e in talk if e["payload"].get("kind") == "draft_request"]
+    request_about = Counter((e["payload"].get("about") or {}).get("gap_id") for e in requests)
+    reply_about = Counter((e["payload"].get("about") or {}).get("gap_id") for e in talk if e["payload"].get("kind") == "draft_reply")
+    communication = {"messages": len(talk), "by_kind": dict(kinds),
+                     "peer_edges": [{"from": a, "to": b, "count": n} for (a, b), n in sorted(Counter(
+                         (e["payload"].get("from"), e["payload"].get("to")) for e in talk
+                         if e["payload"].get("kind") in ("question", "answer", "draft_request", "draft_reply", "revision_request")).items(), key=str)],
+                     "cross_check_answers": dict(Counter(a.get("verdict") for a in answers)),
+                     "questions_without_answer": len(asked - replied),
+                     "draft_requests_without_reply": sum(n for g, n in request_about.items() if reply_about[g] < n),
+                     "revision_requests": kinds.get("revision_request", 0), "escalations": kinds.get("escalation", 0)}
+    if communication["questions_without_answer"]:
+        observations.append(f"{communication['questions_without_answer']} cross-check question(s) got no answer.")
+    if communication["draft_requests_without_reply"]:
+        observations.append(f"{communication['draft_requests_without_reply']} draft request(s) got no reply.")
+    return {"run": run, "goal_propagation": propagation, "delegation": delegation, "communication": communication,
+            "traceability": traceability, "quality_loop": quality, "observations": observations}
 
 
 def analyse_course(events: list) -> dict:

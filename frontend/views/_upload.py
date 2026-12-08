@@ -1,112 +1,176 @@
-"""LECTIO — Course Upload Page"""
+"""Step 1 · Documents: upload course files and review each one on its own."""
 import time
 import streamlit as st
-from utils.session_utils import get_client, safe_api_call, is_coordinator_or_above
-from components.ui_components import status_badge, empty_state, confirm_action
+from utils.session_utils import get_client, safe_api_call, current_course, go_to
+from components.ui_components import status_badge, empty_state, confirm_action, severity_chip
 
 
-ARTIFACT_TYPES = ["syllabus", "slides", "assignment", "transcript", "module_manual", "other", "exam", "assessment", "schedule", "reading"]
+ARTIFACT_TYPES = ["syllabus", "module_manual", "slides", "reading", "transcript", "exam", "assignment", "assessment", "schedule", "other"]
 FILE_TYPES     = ["pdf", "docx", "pptx", "txt", "md", "vtt"]
+TYPE_LABELS    = {"syllabus": "Syllabus", "module_manual": "Module manual", "slides": "Slides", "reading": "Reading",
+                  "transcript": "Lecture transcript", "exam": "Exam", "assignment": "Exercise sheet / assignment",
+                  "assessment": "Other assessment", "schedule": "Schedule", "other": "Other"}
+DRAFT_LABELS   = {"clo": "learning objective", "exercise": "exercise", "quiz": "quiz questions",
+                  "description": "module description", "slide_outline": "slide outline"}
 
 
 def show_upload():
-    st.title("Upload Course Artefacts")
+    st.title("1 · Documents")
+    st.caption("Upload your course files. Then press **Review** on a file: Lectio says what is weak or missing in it, why it "
+               "matters, and whether new content would help.")
     client = get_client()
-
-    # ── Course selector ────────────────────────────────────────────────────
-    courses_data, err = safe_api_call(client.list_courses)
+    course = current_course()
+    if not course:
+        st.info("Create a course first.")
+        create_course_form(client)
+        return
+    cid = course["id"]
+    data, err = safe_api_call(client.list_artifacts, cid)
     if err:
         st.error(err); return
+    files = (data or {}).get("artifacts", [])
 
-    courses = courses_data.get("courses", [])
-    if not courses:
-        if True:
-            _create_course_form(client)
-        else:
-            empty_state("No Courses Yet", "Ask your coordinator to create a course.")
+    with st.expander("Upload files", expanded=not files):
+        _upload_form(client, cid)
+
+    if not files:
+        empty_state("No files yet", "Start with the module manual or syllabus, then the slides and the exam.")
         return
+    reviews, rerr = safe_api_call(client.workbench, f"courses/{cid}/file-reviews")
+    if rerr:
+        st.warning(rerr)
+    reviews = reviews or {}
+    ready = sum(1 for f in files if f["processing_status"] == "done")
+    st.subheader(f"Your files ({ready} of {len(files)} ready, {len(reviews)} reviewed)")
+    for f in files:
+        _file_card(client, cid, f, reviews.get(f["id"]))
+    if ready:
+        st.divider()
+        st.caption("When your files are in, compare them with each other in step 2.")
+        if st.button("Go to 2 · Audit", type="primary"):
+            go_to("2 · Audit")
 
-    course_options = {f"{c['code']} — {c['title']}": c["id"] for c in courses}
 
-    col1, col2 = st.columns([3, 1])
-    with col1:
-        selected_label = st.selectbox("Select Course", list(course_options.keys()))
-    with col2:
-        st.markdown("<br>", unsafe_allow_html=True)
-        if st.button("New Course"):
-            st.session_state["show_create_course"] = True
-
-    if st.session_state.get("show_create_course"):
-        _create_course_form(client)
+def _upload_form(client, course_id):
+    default = st.selectbox("Default type", ARTIFACT_TYPES, format_func=TYPE_LABELS.get,
+                           help="Used for every file unless the file name suggests another type. You can change each one below.")
+    uploaded = st.file_uploader("Choose files", type=FILE_TYPES, accept_multiple_files=True,
+                                help="PDF, DOCX, PPTX, TXT, MD or VTT, up to 50 MB each. You can select several files at once.")
+    if not uploaded:
         return
-
-    course_id = course_options[selected_label]
-
-    st.divider()
-    tab1, tab2, tab3 = st.tabs(["Upload Files", "Uploaded Artefacts", "Run Audit"])
-
-    # ── TAB 1: Upload ──────────────────────────────────────────────────────
-    with tab1:
-        col1, col2 = st.columns(2)
-        with col1:
-            artifact_type = st.selectbox("Artefact Type", ARTIFACT_TYPES,
-                                         help="Used for every file unless you change it per file below.")
-        with col2:
-            uploaded_files = st.file_uploader(
-                "Choose files", type=FILE_TYPES, accept_multiple_files=True,
-                help="PDF, DOCX, PPTX, TXT, MD or VTT (max 50 MB each). You can select several files at once.",
-            )
-
-        if uploaded_files:
-            st.markdown(f"**{len(uploaded_files)} file(s) selected.** Check the type of each file:")
-            chosen = []
-            for i, f in enumerate(uploaded_files):
-                c1, c2 = st.columns([3, 2])
-                c1.text(f"{f.name} ({f.size:,} bytes)")
-                default = guess_artifact_type(f.name, artifact_type)
-                kind = c2.selectbox("Type", ARTIFACT_TYPES, index=ARTIFACT_TYPES.index(default),
-                                    key=f"upload_type_{i}_{f.name}", label_visibility="collapsed")
-                chosen.append((f, kind))
-            if st.button(f"Upload & Process {len(chosen)} file(s)", type="primary"):
-                started, already = [], []
-                for f, kind in chosen:
-                    with st.spinner(f"Uploading {f.name}…"):
-                        result, err = safe_api_call(client.upload_artifact, course_id, f.getvalue(), f.name, kind)
-                    if err and "already uploaded" in str(err):
-                        already.append(f.name)   # same file already in this course (e.g. the button was pressed twice)
-                    elif err:
-                        st.error(f"{f.name}: upload failed: {err}")
-                    else:
-                        started.append((f.name, result["id"]))
-                if already:
-                    st.info(f"{len(already)} file(s) are already in this course and were skipped: "
-                            + ", ".join(already) + ". See Uploaded Artefacts for their status.")
-                if started:
-                    st.success(f"{len(started)} of {len(chosen)} file(s) uploaded; processing runs in the background.")
-                    _poll_many(client, course_id, started)
-
-    # ── TAB 2: Artefact list ───────────────────────────────────────────────
-    with tab2:
-        _show_artifacts(client, course_id)
-
-    # ── TAB 3: Run audit ───────────────────────────────────────────────────
-    with tab3:
-        st.markdown("### Run Full Alignment Audit")
-        st.info(
-            "The audit analyses all uploaded artefacts, checks alignment across "
-            "4 dimensions, and generates content to fill identified gaps."
-        )
-        if st.button("Start Audit", type="primary"):
-            result, err = safe_api_call(client.run_audit, course_id)
-            if err:
-                st.error(err)
+    st.markdown(f"**{len(uploaded)} file(s) selected.** Check the type of each:")
+    chosen = []
+    for i, f in enumerate(uploaded):
+        a, b = st.columns([3, 2])
+        a.text(f"{f.name} ({f.size:,} bytes)")
+        kind = b.selectbox("Type", ARTIFACT_TYPES, index=ARTIFACT_TYPES.index(guess_artifact_type(f.name, default)),
+                           format_func=TYPE_LABELS.get, key=f"upload_type_{i}_{f.name}", label_visibility="collapsed")
+        chosen.append((f, kind))
+    if st.button(f"Upload {len(chosen)} file(s)", type="primary"):
+        started, already = [], []
+        for f, kind in chosen:
+            with st.spinner(f"Uploading {f.name}…"):
+                result, err = safe_api_call(client.upload_artifact, course_id, f.getvalue(), f.name, kind)
+            if err and "already uploaded" in str(err):
+                already.append(f.name)
+            elif err:
+                st.error(f"{f.name}: upload failed: {err}")
             else:
-                run_id = result["run_id"]
-                st.success(f"Audit started! Run ID: `{run_id[:8]}…`")
-                st.session_state["active_run_id"] = run_id
+                started.append((f.name, result["id"]))
+        if already:
+            st.info(f"Already in this course, skipped: {', '.join(already)}.")
+        if started:
+            _poll_many(client, course_id, started)
+            st.button("Show my files", on_click=lambda: None)
 
-        if st.session_state.get("active_run_id"):
-            _poll_run(client, st.session_state["active_run_id"])
+
+def _file_card(client, course_id, f, review):
+    status = f["processing_status"]
+    with st.container(border=True):
+        a, b, c = st.columns([5, 2, 3])
+        a.markdown(f"**{f.get('original_filename') or f.get('filename')}**")
+        a.caption(f"{TYPE_LABELS.get(f['artifact_type'], f['artifact_type'])} · {f.get('chunk_count') or 0} passages")
+        b.markdown(status_badge(status) if status != "done" else "Ready")
+        if review:
+            needs = sum(1 for i in review.get("issues", []) if i.get("needs_new_content"))
+            b.caption(f"Reviewed {str(review.get('reviewed_at') or '')[:16].replace('T', ' ')}: {len(review.get('issues', []))} point(s)"
+                      + (f", {needs} fixable with new content" if needs else ""))
+        if f.get("processing_error"):
+            st.error(f["processing_error"])
+        key = f["id"]
+        if status == "done":
+            label = "Review again" if review else "Review this file"
+            if c.button(label, key="review" + key, type="secondary" if review else "primary", width="stretch"):
+                with st.spinner("Reviewing this file (a few seconds; up to a minute in live mode)…"):
+                    _, err = safe_api_call(client.workbench, f"courses/{course_id}/artifacts/{key}/review", "POST")
+                if err:
+                    st.error(err)
+                else:
+                    st.session_state["open_review"] = key
+                    st.rerun()
+        elif status == "error":
+            if c.button("Try again", key="retry" + key, width="stretch"):
+                _, err = safe_api_call(client.workbench, f"courses/{course_id}/artifacts/{key}/retry", "POST")
+                st.error(err) if err else st.rerun()
+        else:
+            c.caption("Processing… refresh in a moment.")
+            if c.button("Refresh", key="refresh" + key, width="stretch"):
+                st.rerun()
+        if review:
+            with st.expander("Review result", expanded=st.session_state.get("open_review") == key):
+                render_file_review(client, course_id, review)
+        with st.popover("More"):
+            if confirm_action(key=f"del_{key}", label="Delete this file",
+                              message="Delete this file and everything extracted from it? Reports already made keep their text."):
+                _, err = safe_api_call(client.delete_artifact, course_id, key)
+                st.error(err) if err else st.rerun()
+
+
+def render_file_review(client, course_id, review):
+    st.info(review.get("summary") or "")
+    model = review.get("model_review") or {}
+    if model.get("ran"):
+        st.caption(f"Includes a model review ({model.get('model')}). Points it raised are marked 'AI review'; "
+                   "points citing a passage it was not shown were dropped.")
+    else:
+        st.caption(model.get("reason") or model.get("error") or "")
+    if review.get("strengths"):
+        st.markdown("**What works:** " + " ".join(review["strengths"]))
+    covered = review.get("covered_objectives") or []
+    if covered:
+        st.markdown("**Objectives this file " + ("tests" if review.get("role") == "assessment" else "teaches") + ":** "
+                    + ", ".join(f"{o.get('code') or o['text'][:40]} ({o['score']:.0%})" for o in covered))
+    issues = review.get("issues") or []
+    if not issues:
+        st.success("Nothing to point out for this file.")
+    sources = review.get("sources") or {}
+    for issue in issues:
+        with st.container(border=True):
+            source = " · AI review" if issue.get("source") == "model" else ""
+            st.markdown(f"{severity_chip(issue['severity'])} **{issue['title']}**{source}")
+            st.write("**Why:** " + issue["why"])
+            st.write("**What to do:** " + issue["suggestion"])
+            for ref in issue.get("evidence") or []:
+                s = sources.get(ref)
+                if s:
+                    where = f"page {s['page']}" if s.get("page") else f"slide {s['slide']}" if s.get("slide") else "passage"
+                    with st.expander(f"Evidence · {where}"):
+                        st.text(s["text"])
+            if issue.get("needs_new_content") and issue.get("content_type") in DRAFT_LABELS:
+                kind = issue["content_type"]
+                if st.button(f"Draft a {DRAFT_LABELS[kind]}", key=f"draft_{review.get('review_id')}_{issue['id']}"):
+                    with st.spinner("Writing a grounded draft…"):
+                        result, err = safe_api_call(client.workbench, f"courses/{course_id}/generate", "POST", {
+                            "content_type": kind, "purpose": f"{issue['title']}. {issue['why']}"[:1900],
+                            "constraints": issue["suggestion"][:1900], "objective_ids": issue.get("objective_ids") or [],
+                            "alternatives": 1, "prompt_styles": ["applied"], "granularity": ["standard"]})
+                    if err:
+                        st.error(err)
+                    else:
+                        st.success(f"Draft written: '{result[0]['title']}'. It is waiting for you in 3 · Drafts.")
+    if review.get("notice"):
+        st.caption(review["notice"])
+
 
 _NAME_HINTS = [   # file-name words (English and German) that say what a document is; first match wins
     ("module_manual", ("modulhandbuch", "module_manual", "module manual", "modulbeschreibung", "handbook")),
@@ -149,155 +213,28 @@ def _poll_many(client, course_id, started):
     if failed:
         st.error(f"{len(failed)} file(s) could not be processed: {', '.join(failed)}. The reason is in the Problem column.")
     if done == len(started):
-        st.success(f"All {done} file(s) processed. Check the **Course Structure** page for the objectives and schedule found.")
+        st.success(f"All {done} file(s) are ready. Review them below, or check the objectives and schedule found in Course setup.")
     elif not failed:
-        st.warning("Some files are still processing; check the **Uploaded Artefacts** tab in a moment.")
+        st.warning("Some files are still processing; refresh in a moment.")
 
 
-def _poll_processing(client, course_id, artifact_id):
-    placeholder = st.empty()
-    consecutive_errors = 0
-    for _ in range(90):
-        time.sleep(2)
-        status_data, err = safe_api_call(
-            client.get_artifact_status, course_id, artifact_id
-        )
-        if err:
-            consecutive_errors += 1
-            # Tolerate occasional network hiccups instead of dying silently
-            # on the first one — but give up and tell the user after a few
-            # in a row, rather than looping forever with no feedback.
-            with placeholder.container():
-                st.info(f"Checking status… (connection hiccup, retrying: {err})")
-            if consecutive_errors >= 5:
-                st.error(
-                    f"Lost contact with the server while polling: {err}. "
-                    "Check the **Uploaded Artefacts** tab — processing may "
-                    "still be running in the background."
-                )
-                break
-            continue
-        consecutive_errors = 0
-        s = status_data.get("processing_status", "pending")
-        chunks = status_data.get("chunk_count", 0)
-        with placeholder.container():
-            st.info(f"Status: {status_badge(s)} | Chunks: {chunks}")
-        if s in ("done", "error"):
-            if s == "done":
-                st.success(f"Processing complete — {chunks} chunks indexed.")
-                st.caption(
-                    "If this course had no Learning Objectives yet, LECTIO just "
-                    "scanned this file for any it could find — check the "
-                    "**Course Structure** page."
-                )
-            else:
-                st.error(f"Processing error: {status_data.get('processing_error','')}")
-            break
-    else:
-        st.warning("Still processing — check the **Uploaded Artefacts** tab in a moment; this is taking longer than usual.")
-        
-def _poll_run(client, run_id):
-    placeholder = st.empty()
-    for _ in range(60):
-        time.sleep(3)
-        data, err = safe_api_call(client.get_run_status, run_id)
-        if err:
-            break
-        s = data.get("status", "running")
-        # total_tokens can be present but explicitly None while a run is
-        # still in progress (the DB column has no default, only gets set
-        # once the workflow finishes) — dict.get(key, 0) only falls back to
-        # 0 when the key is MISSING, not when it's present but None, so it
-        # was still returning None here and crashing the ":," format spec.
-        tokens = data.get("total_tokens") or 0
-        with placeholder.container():
-            st.info(f"Run status: {status_badge(s)} | Tokens: {tokens:,}")
-        if s in ("completed", "failed", "waiting_for_human", "needs_review", "cancelled"):
-            if s == "completed":
-                st.success("Audit complete! Check Alignment Reports.")
-                # A "completed" status doesn't guarantee generation worked —
-                # error_message can carry a non-fatal warning (e.g. every
-                # content-generation attempt failed due to an LLM API issue)
-                # even though the workflow itself didn't crash.
-                if data.get("error_message"):
-                    st.warning(f"Note: {data['error_message']}")
-            elif s == "waiting_for_human":
-                st.warning("Audit complete — items awaiting your review in Approval Center.")
-            elif s == "needs_review":
-                st.warning("Audit finished with issues requiring review. Check Alignment Reports and the audit details.")
-                if data.get("error_message"):
-                    st.warning(f"Note: {data['error_message']}")
-            elif s == "cancelled":
-                st.warning("Audit was cancelled. Check Alignment Reports for any saved results.")
-            else:
-                st.error(f"Audit failed: {data.get('error_message','')}")
-            break
-        if _ == 59:
-            st.warning("Audit is taking longer than expected. Check back in Alignment Reports.")
-
-
-def _show_artifacts(client, course_id):
-    data, err = safe_api_call(client.list_artifacts, course_id)
-    if err:
-        st.error(err); return
-
-    artifacts = data.get("artifacts", []) if isinstance(data, dict) else data
-    if not artifacts:
-        empty_state("No Artefacts Yet", "Upload course files in the Upload tab.")
-        return
-
-    for a in artifacts:
-        with st.expander(
-            f"{status_badge(a['processing_status'])} "
-            f"**{a['original_filename'] or a['filename']}** "
-            f"| {a['artifact_type']} | {(a['file_size_bytes'] or 0) // 1024} KB",
-            expanded=False,
-        ):
-            col1, col2, col3, col4 = st.columns(4)
-            col1.metric("Chunks", a.get("chunk_count", 0))
-            col2.metric("Pages", a.get("page_count") or "—")
-            col3.metric("Slides", a.get("slide_count") or "—")
-            col4.metric("Words", a.get("word_count") or "—")
-            if a.get("processing_error"):
-                st.error(a["processing_error"])
-            if confirm_action(
-                key=f"del_{a['id']}",
-                label="Delete",
-                message=f"Permanently delete **{a['original_filename']}** and all its indexed chunks?",
-            ):
-                _, err = safe_api_call(client.delete_artifact, course_id, a["id"])
-                if err:
-                    st.error(err)
-                else:
-                    st.success("Deleted."); st.rerun()
-
-
-def _create_course_form(client):
-    st.markdown("### Create New Course")
+def create_course_form(client):
     with st.form("create_course"):
-        col1, col2 = st.columns(2)
-        code     = col1.text_input("Course Code *", placeholder="CS301")
-        title    = col2.text_input("Course Title *", placeholder="Data Structures")
-        col3, col4, col5 = st.columns(3)
-        level    = col3.selectbox("Level", ["undergraduate", "postgraduate"])
-        year     = col4.number_input("Year", 2024, 2030, 2025)
-        semester = col5.selectbox("Semester", ["S1", "S2", "Full Year"])
-        credits  = st.number_input("Credits", 1, 120, 16)
-        desc     = st.text_area("Description (optional)")
-        submitted = st.form_submit_button("Create Course", type="primary")
-
+        a, b = st.columns(2)
+        code  = a.text_input("Course code *", placeholder="MAAI-DL")
+        title = b.text_input("Course title *", placeholder="Deep Learning")
+        c, d, e = st.columns(3)
+        level    = c.selectbox("Level", ["postgraduate", "undergraduate"])
+        year     = d.number_input("Year", 2024, 2030, 2026)
+        semester = e.selectbox("Semester", ["S1", "S2", "Full Year"])
+        submitted = st.form_submit_button("Create course", type="primary")
     if submitted:
         if not code or not title:
-            st.error("Course code and title are required.")
-            return
-        data = {"code": code, "title": title, "level": level,
-                "year": year, "semester": semester, "credits": credits}
-        if desc:
-            data["description"] = desc
-        result, err = safe_api_call(client.create_course, data)
+            st.error("Course code and title are required."); return
+        result, err = safe_api_call(client.create_course, {"code": code, "title": title, "level": level, "year": year, "semester": semester})
         if err:
             st.error(err)
         else:
-            st.success(f"Course **{result['code']}** created!")
-            st.session_state.pop("show_create_course", None)
+            st.session_state["next_course"] = result["id"]
+            st.session_state["nav_redirect"] = "1 · Documents"
             st.rerun()

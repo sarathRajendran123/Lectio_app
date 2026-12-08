@@ -233,8 +233,10 @@ def test_gate_retries_weak_output_with_adjusted_instructions_and_another_model(m
     assert calls[0] == ("COURSE INTENT: analyse.", "model-a")
     assert calls[1][1] == "model-b" and "COURSE INTENT: analyse." in calls[1][0] and "QUALITY REVIEW" in calls[1][0]   # the retry keeps the intent
     kinds = [k for k, _, _ in events]
-    assert kinds == ["quality_check", "retry", "quality_check"]
-    assert events[1][1]["reason"] and events[1][1]["switched_model"] is True and events[0][1]["constraint_ids"] == ["c1"]
+    # Since 2026-12-08 the Stakeholder agent also sends the weak draft back to the drafting agent as a message.
+    assert kinds == ["quality_check", "agent_message", "retry", "quality_check"]
+    assert events[1][1]["kind"] == "revision_request" and events[1][1]["to"] == "content_generation_agent"
+    assert events[2][1]["reason"] and events[2][1]["switched_model"] is True and events[0][1]["constraint_ids"] == ["c1"]
 
 
 def test_gate_stops_at_the_retry_limit_and_never_claims_a_pass(monkeypatch):
@@ -259,7 +261,8 @@ def test_gate_records_failed_generations_and_raises_only_if_nothing_was_produced
     with pytest.raises(ValueError):
         stakeholder_gate.produce(lambda extra, model: (_ for _ in ()).throw(ValueError("no evidence")), content_type="quiz", target=TARGET,
                                  intent=None, constraint_ids=[], rejected_fingerprints=set())
-    assert [k for k, _, _ in events] == ["quality_check", "retry", "quality_check"]
+    assert [k for k, _, _ in events] == ["quality_check", "agent_message", "retry", "quality_check"]
+    assert "produced no draft" in events[1][1]["text"]                    # the message says the attempt failed, not a score
     assert all(p["passed"] is False for k, p, _ in events if k == "quality_check")
 
 

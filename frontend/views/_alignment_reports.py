@@ -1,12 +1,10 @@
-"""LECTIO — Alignment Reports Page"""
-from typing import List
-
+"""Step 2 · Audit: run the four checks, see what to fix first, and read how the agents worked it out."""
 import streamlit as st
 import plotly.graph_objects as go
 import plotly.express as px
 import pandas as pd
-from utils.session_utils import get_client, safe_api_call
-from components.ui_components import render_gap_table, empty_state
+from utils.session_utils import get_client, safe_api_call, current_course, go_to
+from components.ui_components import render_gap_table, empty_state, severity_chip
 
 
 REPORT_LABELS = {
@@ -49,117 +47,238 @@ def render_projection(client, course_id, compact=False):
                 st.warning(f"{o['description']}\n\n_Still open: {o['reason']}_")
 
 
+ACTIVE = ("running", "pending", "paused")
+FIX_TYPE = {   # what kind of draft can fix a finding (None: nothing to draft, the lecturer decides)
+    "clo_not_covered": "slide_outline", "assessment_weak_support": "slide_outline", "topic_not_delivered": "slide_outline",
+    "clo_not_assessed": "quiz", "topic_not_assessed": "quiz", "live_missing_assessment": "quiz",
+    "bloom_level_mismatch": "clo", "objective_not_measurable": "clo", "live_missing_objective": "clo",
+    "taught_topic_outside_metadata": "clo",
+}
+FIX_LABEL = {"slide_outline": "a slide outline", "quiz": "quiz questions", "clo": "a revised objective", "exercise": "an exercise"}
+KIND_NOTE = {"question": "asks", "answer": "answers", "update": "updates", "draft_request": "requests a draft from",
+             "draft_reply": "replies to", "revision_request": "sends back to", "report": "reports to",
+             "task_assignment": "assigns", "broadcast": "tells", "escalation": "escalates to"}
+
+
+def run_status_message(info: dict):
+    """(Streamlit function name, text) for an audit's status; a finished audit says where to look next."""
+    status, note = info.get("status", "running"), info.get("error_message")
+    if status in ACTIVE:
+        return "info", ("Paused. Change the course intent or rules now if you like; they apply when you continue."
+                        if status == "paused" else "The agents are working. This page updates by itself.")
+    if status == "completed":
+        return "success", "Audit complete." + (f" Note: {note}" if note else "")
+    if status == "waiting_for_human":
+        return "success", "Audit complete. Drafts are waiting for you in 3 · Drafts."
+    if status == "needs_review":
+        return "warning", "Audit finished with points that need your review." + (f" Note: {note}" if note else "")
+    if status == "cancelled":
+        return "warning", "The audit was cancelled. Results saved so far are shown below."
+    return "error", f"The audit failed: {note or 'no reason was recorded.'}"
+
+
 def show_reports():
-    st.title("Alignment Reports")
+    st.title("2 · Audit")
+    st.caption("Lectio's agents compare your files in four checks, cross-check each other's findings, then draft fixes. "
+               "You decide what happens.")
     client = get_client()
+    course = current_course()
+    if not course:
+        st.info("Create a course and upload files first."); return
+    cid = course["id"]
+    key = "live_run_" + cid
+    left, right = st.columns([1, 3])
+    if left.button("Run audit", type="primary", width="stretch", disabled=bool(st.session_state.get(key))):
+        result, err = safe_api_call(client.run_audit, cid)
+        if err:
+            st.error(err)
+        else:
+            st.session_state[key] = result["run_id"]; st.rerun()
+    right.caption("Takes seconds in test mode and several minutes in live mode. You can pause it, change the course intent "
+                  "or rules, and continue.")
+    if st.session_state.get(key):
+        _live_run(client, cid, st.session_state[key])
 
-    courses_data, err = safe_api_call(client.list_courses)
-    if err:
-        st.error(err); return
-
-    courses = courses_data.get("courses", [])
-    if not courses:
-        empty_state("No Courses", "Create a course and run an audit first."); return
-
-    course_options = {f"{c['code']} — {c['title']}": c["id"] for c in courses}
-    selected_label = st.selectbox("Course", list(course_options.keys()))
-    course_id      = course_options[selected_label]
-
-    reports, err = safe_api_call(client.list_reports, course_id)
+    reports, err = safe_api_call(client.list_reports, cid)
     if err:
         st.error(err); return
     if not reports:
-        empty_state("No Reports Yet", "Run an alignment audit from the Upload page."); return
-
-    # ── Report selector ────────────────────────────────────────────────────
-    # Group by the actual run_id, NOT by calendar day. Grouping by day used
-    # to silently merge every audit run from the same day into one bucket —
-    # if you ran the audit twice today, you'd see 8 duplicated tabs instead
-    # of 4, and (because report_map below is a dict keyed by report_type,
-    # and reports arrive newest-first) the OLDER run's numbers would win and
-    # keep showing even after a newer, fixed run completed.
-    by_run: dict = {}
-    run_order: List[str] = []   # preserve first-seen (= newest, since API returns desc) order
+        if not st.session_state.get(key):
+            empty_state("No audit yet", "Press Run audit once your files are ready.")
+        return
+    by_run, order = {}, []
     for r in reports:
-        run_key = r["run_id"]
-        if run_key not in by_run:
-            run_order.append(run_key)
-        by_run.setdefault(run_key, []).append(r)
-
-    def _run_label(k: str) -> str:
-        reports_for_run = by_run[k]
-        ts = reports_for_run[0]["generated_at"][:19].replace("T", " ")
-        return f"Run at {ts} ({len(reports_for_run)} checks)"
-
-    selected_run = st.selectbox("Audit Run", run_order, format_func=_run_label)
-    run_reports  = by_run[selected_run]
-
-    # ── Overall score cards ────────────────────────────────────────────────
+        if r["run_id"] not in by_run:
+            order.append(r["run_id"])
+        by_run.setdefault(r["run_id"], []).append(r)
     st.divider()
-    st.caption('Scores are heuristic indicators based on retrieved evidence; they are not percentages of course quality or proof of missing content. Changes to documents, retrieval, or scoring can change the result.')
+    run_id = st.selectbox("Audit", order, format_func=lambda k: "Audit of " + by_run[k][0]["generated_at"][:16].replace("T", " ")
+                          + (" (latest)" if k == order[0] else ""))
+    run_reports = by_run[run_id]
+    _score_cards(run_reports)
+    fix, talk, details, adopt = st.tabs(["What to fix", "How the agents worked it out", "Details per check", "If drafts are adopted"])
+    with fix:
+        _what_to_fix(client, cid, run_reports)
+    with talk:
+        render_conversation(client, run_id)
+    with details:
+        tabs = st.tabs([REPORT_LABELS.get(r["report_type"], r["report_type"]) for r in run_reports])
+        for tab, meta in zip(tabs, run_reports):
+            with tab:
+                _render_report_detail(client, meta)
+    with adopt:
+        render_projection(client, cid)
+
+
+@st.fragment(run_every=4)
+def _live_run(client, course_id, run_id):
+    info, err = safe_api_call(client.get_run_status, run_id)
+    if err:
+        st.error(err); return
+    level, text = run_status_message(info)
+    getattr(st, level)(text)
+    if info["status"] not in ACTIVE:
+        if st.button("Show results", type="primary"):
+            st.session_state.pop("live_run_" + course_id, None); st.rerun()
+        return
+    conv, _ = safe_api_call(client.workbench, f"runs/{run_id}/conversation")
+    messages = (conv or {}).get("messages") or []
+    done = sum(1 for m in messages if m["kind"] == "report" and m["to"] == "course_director")
+    st.progress(min(done, 4) / 4, text=f"{done} of 4 checks done")
+    if messages:
+        m = messages[-1]
+        st.caption(f"Now: {m['from_name']} {KIND_NOTE.get(m['kind'], 'to')} {m['to_name']}: {m['text'][:180]}")
+    a, b, _ = st.columns([1, 1, 3])
+    if info["status"] == "paused":
+        if a.button("Continue", type="primary"):
+            safe_api_call(client.workbench, f"runs/{run_id}/resume", "POST")
+    elif a.button("Pause"):
+        safe_api_call(client.workbench, f"runs/{run_id}/pause", "POST")
+    if b.button("Cancel"):
+        safe_api_call(client.workbench, f"runs/{run_id}/cancel", "POST")
+
+
+def _score_cards(run_reports):
+    st.caption("Scores are heuristic evidence indicators, not grades: they say how strongly the uploaded files support each other.")
     cols = st.columns(4)
     report_map = {r["report_type"]: r for r in run_reports}
-
-    for i, (rtype, label) in enumerate(REPORT_LABELS.items()):
+    for col, (rtype, label) in zip(cols, REPORT_LABELS.items()):
         r = report_map.get(rtype)
-        with cols[i]:
-            if r:
-                score = r["overall_score"]
-                delta_c = "normal" if score >= 0.75 else ("off" if score >= 0.55 else "inverse")
-                unscored = not has_statistics(r)
-                # "Not assessable" does not fit the card's large value at normal widths, so it is the label below a dash
-                st.metric(label, "—" if unscored else f"{score:.0%}",
-                          delta=("NOT ASSESSABLE" if unscored else r["status"].upper().replace("_", " ")),
-                          delta_color="off" if unscored else delta_c)
-                st.caption(f"{r.get('gap_count') or 0} finding(s)")
-                if unscored:
-                    st.caption("No score, because: " + (r.get("reason") or "no reason was recorded."))
-                elif r["status"] == "needs_review":
-                    st.caption("Statistics shown, review needed: " + (r.get("reason") or "see the details below."))
-                if r.get("model_review_error"):
-                    st.warning("Model review unavailable: " + r["model_review_error"] + " Other checks are separate and should be interpreted with their stated limitations.")
+        with col:
+            if not r:
+                st.metric(label, "—", delta="not run", delta_color="off"); continue
+            unscored = not has_statistics(r)
+            score = r["overall_score"]
+            st.metric(label, "—" if unscored else f"{score:.0%}",
+                      delta="NOT ASSESSABLE" if unscored else r["status"].upper().replace("_", " "),
+                      delta_color="off" if unscored else ("normal" if score >= 0.75 else "off" if score >= 0.55 else "inverse"))
+            if unscored:
+                st.caption("No score: " + (r.get("reason") or "no reason was recorded."))
+            if r.get("model_review_error"):
+                st.caption("Model review unavailable: " + r["model_review_error"])
+
+
+def _what_to_fix(client, course_id, run_reports):
+    """Every finding of the audit in one list, most serious first, with its evidence, the cross-check and what to do."""
+    items, chunk_ids = [], set()
+    for meta in run_reports:
+        report, err = safe_api_call(client.get_report, meta["id"])
+        if err:
+            st.error(err); continue
+        stored = {g.get("gap_id"): g for g in ((report.get("findings") or {}).get("gaps") or [])}
+        for g in report.get("gaps", []):
+            full = stored.get(g["id"], {})
+            items.append((meta, g, full))
+            chunk_ids.update(full.get("evidence_chunk_ids") or [])
+            chunk_ids.update(((g.get("peer_review") or {}).get("evidence_chunk_ids")) or [])
+    if not items:
+        st.success("No findings in this audit."); return
+    sources = {}
+    ids = sorted(chunk_ids)
+    for i in range(0, len(ids), 200):
+        found, _ = safe_api_call(client.workbench, f"courses/{course_id}/evidence/lookup", "POST", {"chunk_ids": ids[i:i + 200]})
+        sources.update({s["id"]: s for s in found or []})
+    rank = {"critical": 0, "warning": 1, "info": 2}
+    items.sort(key=lambda x: (x[1]["is_resolved"], rank.get(x[1]["severity"], 3)))
+    show = st.segmented_control("Show", ["Serious (critical and warning)", "All"], default="Serious (critical and warning)")
+    counts = {s: sum(1 for _, g, _ in items if g["severity"] == s) for s in rank}
+    st.caption(f"{counts['critical']} critical, {counts['warning']} warning, {counts['info']} info. Findings another agent disputed "
+               "were lowered one level and show both views.")
+    for meta, g, full in items:
+        if show != "All" and g["severity"] not in ("critical", "warning"):
+            continue
+        _finding_card(client, course_id, meta, g, full, sources)
+
+
+def _finding_card(client, course_id, meta, g, full, sources):
+    with st.container(border=True):
+        title = g["gap_type"].replace("_", " ").capitalize()
+        st.markdown(f"{severity_chip(g['severity'])} **{title}** · {REPORT_LABELS.get(meta['report_type'], meta['report_type'])}"
+                    + (" · resolved" if g["is_resolved"] else ""))
+        st.write(g["description"])
+        st.write("**What to do:** " + g["recommendation"])
+        peer = g.get("peer_review")
+        if peer:
+            verb = "agrees" if peer["verdict"] == "agrees" else "disagrees"
+            lowered = f" Lowered from {peer['severity_before']}." if peer.get("severity_after") else ""
+            st.caption(f"Cross-check: {peer['by_name']} {verb}. \"{peer['answer']}\"{lowered}")
+        refs = list(full.get("evidence_chunk_ids") or []) + list((peer or {}).get("evidence_chunk_ids") or [])
+        shown = [sources[r] for r in dict.fromkeys(refs) if r in sources]
+        if shown:
+            with st.expander(f"Evidence ({len(shown)} passage(s))"):
+                for s in shown:
+                    st.caption(f"{s['filename']} · page {s['page'] or '—'} · slide {s['slide'] or '—'}")
+                    st.text(s["text"][:900])
+        elif not full.get("evidence_chunk_ids"):
+            st.caption("No passage supports this finding directly: it is about something missing.")
+        a, b, c = st.columns(3)
+        kind = FIX_TYPE.get(g["gap_type"])
+        if kind and a.button(f"Draft {FIX_LABEL[kind]}", key="fix" + g["id"]):
+            body = {"content_type": kind, "purpose": g["description"][:1900], "constraints": g["recommendation"][:1900],
+                    "gap_id": g["id"], "alternatives": 1, "prompt_styles": ["applied"], "granularity": ["standard"],
+                    "objective_ids": [full["affected_entity_id"]] if full.get("affected_entity_type") == "clo" and full.get("affected_entity_id") else []}
+            with st.spinner("Writing a grounded draft…"):
+                result, err = safe_api_call(client.workbench, f"courses/{course_id}/generate", "POST", body)
+            st.error(err) if err else st.success(f"Draft written: '{result[0]['title']}'. It is waiting in 3 · Drafts.")
+        with b.popover("Agree / dismiss"):
+            decision = st.radio("Your decision", ["approved", "rejected"], key="dec" + g["id"],
+                                format_func=lambda d: "Agree: this needs fixing" if d == "approved" else "Dismiss: not a real problem")
+            why = st.text_input("Why (dismissed findings are not raised as new again)", key="why" + g["id"])
+            if st.button("Save decision", key="save" + g["id"]):
+                _, err = safe_api_call(client.workbench, f"reports/{meta['id']}/findings/{g['id']}/review", "POST",
+                                       {"decision": decision, "rationale": why})
+                st.error(err) if err else st.success("Saved. It shapes the next audit.")
+        if c.checkbox("How was this found?", key="trace" + g["id"]):
+            trace, err = safe_api_call(client.workbench, f"findings/{g['id']}/trace")
+            if err:
+                st.error(err)
             else:
-                st.metric(label, "—", delta="not run", delta_color="off")
-
-    render_projection(client, course_id)
-    st.divider()
-
-    # ── Radar chart ────────────────────────────────────────────────────────
-    scored = [r for r in run_reports if has_statistics(r)]
-    if len(scored) >= 2:
-        _render_radar(scored)
-
-    st.divider()
-
-    # ── Detailed report tabs ───────────────────────────────────────────────
-    tab_labels = [REPORT_LABELS.get(r["report_type"], r["report_type"]) for r in run_reports]
-    tabs = st.tabs(tab_labels)
-
-    for tab, report_meta in zip(tabs, run_reports):
-        with tab:
-            _render_report_detail(client, report_meta)
+                st.write(f"Agents: {', '.join(trace['3_agents'])}. Model calls: {trace['summary']['model_calls']}, "
+                         f"retries: {trace['summary']['retries']}. Log integrity: "
+                         + ("verified" if trace["integrity"]["valid"] else "BROKEN"))
+                st.dataframe(trace["4_decisions"], width="stretch", hide_index=True)
 
 
-def _render_radar(reports):
-    labels  = [REPORT_LABELS.get(r["report_type"], r["report_type"]) for r in reports]
-    scores  = [r["overall_score"] for r in reports]
-    labels += [labels[0]]
-    scores += [scores[0]]
-
-    fig = go.Figure(go.Scatterpolar(
-        r=scores, theta=labels,
-        fill="toself",
-        line_color="#4F46E5",
-        fillcolor="rgba(79,70,229,0.2)",
-    ))
-    fig.update_layout(
-        polar=dict(radialaxis=dict(range=[0, 1], tickformat=".0%")),
-        showlegend=False,
-        title="Alignment Radar",
-        height=350,
-        margin=dict(t=50, b=20),
-    )
-    st.plotly_chart(fig, width="stretch")
+def render_conversation(client, run_id):
+    """The audit as the agents' conversation: who asked whom what, and what they answered."""
+    conv, err = safe_api_call(client.workbench, f"runs/{run_id}/conversation")
+    if err:
+        st.error(err); return
+    messages = conv.get("messages") or []
+    if not messages:
+        st.info("This audit has no recorded messages."); return
+    st.caption(f"{len(messages)} messages from the tamper-evident log (integrity: "
+               + ("verified" if conv["integrity"].get("valid") else "BROKEN") + "). Every agent works under the course intent "
+               "you set; findings are cross-checked by a second agent before any draft is written.")
+    only_peer = st.toggle("Only conversations between agents (cross-checks, draft requests)", value=False)
+    for m in messages:
+        if only_peer and m["kind"] in ("task_assignment", "report", "broadcast"):
+            continue
+        avatar = "assistant" if m["from"] != "lecturer" else "user"
+        with st.chat_message(avatar):
+            verdict = f" · :{'green' if m['verdict'] == 'agrees' else 'orange'}-badge[{m['verdict']}]" if m.get("verdict") else ""
+            st.markdown(f"**{m['from_name']}** \u2192 {m['to_name']} · _{m['kind'].replace('_', ' ')}_{verdict}")
+            st.write(m["text"])
 
 
 def has_statistics(report: dict) -> bool:

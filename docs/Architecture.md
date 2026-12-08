@@ -18,13 +18,29 @@ flowchart TB
   A1 & A2 & A3 & A4 --> RAG["Retrieval: BGE-M3 dense + BM25 + reranker"]
   RAG --> DB
   A1 & A2 & A3 & A4 -.->|"4 model reviews, concurrent"| LLM["OpenRouter (cached, validated)"]
+  A1 & A2 & A3 & A4 -->|"report (agent_message)"| Director
+  Director -->|"cross-check: question / answer"| A1 & A2
   Director --> Gen["Draft generation (capped)"]
+  A1 & A2 & A3 & A4 -.->|"draft_request"| Gen
+  Gen -.->|"draft_reply"| A1 & A2 & A3 & A4
   Gen --> LLM
   Director --> Broker["Stakeholder / quality broker"]
   Broker --> DB
   DB --> Proj["Projection service (no LLM)"]
   Proj --> UI
+  API --> FR["File review (one file, on request)"]
+  FR --> DB
 ```
+
+### Agents talking to each other
+
+Every message is an `agent_message` event in the hash-chained trace (`services/agent_messages.py`): sender, recipient, kind, text, and the finding or passages it is about. Kinds: `task_assignment` (Director to a checker), `report` (checker to Director), `question` and `answer` (cross-check), `update`, `draft_request` and `draft_reply` (checker and drafting agent), `revision_request` (Stakeholder to drafting agent when a draft fails the quality gate), `broadcast`, and `escalation` (to the lecturer). `GET /runs/{id}/conversation` returns them in order; the Audit page shows them as a chat.
+
+**Cross-check** (`services/peer_review.py`): when the four checks are done, each serious finding (critical or warning, not dismissed, at most 12) goes to the agent that sees the other side of it. "This question is not supported by the teaching" goes to the promised-taught agent, which looks up its own coverage score for that objective; "objective not assessed" goes to the taught-tested agent, which looks for a question about it. If the second agent disagrees, the finding drops one severity level and keeps both views (`finding.detail.peer_review`). Nothing is deleted.
+
+### File review
+
+`POST /courses/{id}/artifacts/{artifact_id}/review` (`services/file_review.py`) checks one file against the course plan, by the file's role: a plan file (objectives present, specific, at the intended Bloom level, taught, assessed), a teaching file (sections without an objective, objectives without practice, taught but not tested, thin slides), an assessment file (questions found, Bloom level, objectives not tested, questions about something never taught). Each point says why, quotes the passages it used, and whether new content would fix it. In live mode a model review adds points; any point citing a passage it was not given is dropped. Results are stored in `file_reviews`; `GET /courses/{id}/file-reviews` returns the latest per file.
 
 ## Components
 | Area | Location | Notes |
@@ -38,7 +54,9 @@ flowchart TB
 | Agents | `backend/agents/` | director, four dimension agents, rule checks, `live_review.py` model review, generation agent, stakeholder |
 | LLM client | `backend/llm/openrouter.py` | httpx, validated-result cache, one fallback model, daily-quota detection |
 | Projection | `backend/services/projection.py` | re-checks gaps against approved drafts, no model calls |
-| Frontend | `frontend/` | Streamlit pages, shared client with keep-alive pool and short GET cache |
+| Agent messages | `services/agent_messages.py`, `services/peer_review.py` | readable messages between agents in the trace; cross-check of serious findings |
+| File review | `services/file_review.py`, table `file_reviews` | per-file review on request, rule checks plus optional model review |
+| Frontend | `frontend/` | Streamlit pages (Home, Documents, Audit, Drafts, Course setup, Admin), shared client with keep-alive pool and short GET cache |
 
 ## Key decisions
 | # | Decision | Why |
