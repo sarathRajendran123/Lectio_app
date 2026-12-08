@@ -177,6 +177,10 @@ async def delete_course(
             uploads.delete(p)
         except Exception:
             logger.warning("Could not delete file of deleted course %s: %s", course_id, p)
+    try:
+        (uploads.storage_root / str(course_id)).rmdir()   # only succeeds when the folder is empty
+    except OSError:
+        pass
     logger.info("Admin %s deleted course %s (%d files)", user.email, course_id, len(paths))
 
 

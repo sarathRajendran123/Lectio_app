@@ -42,6 +42,7 @@ def test_an_admin_deletes_a_course_with_its_documents_and_files(client,headers):
     assert client.get(f'{API}/courses/{course}',headers=headers).status_code==404
     assert _storage_paths(uuid.UUID(course))==[]
     assert not any(Path(p).exists() for p in paths)
+    assert not Path(paths[0]).parent.exists()
     assert client.delete(f'{API}/courses/{course}',headers=headers).status_code==404
 
 def test_a_lecturer_cannot_delete_even_their_own_course(client,headers):

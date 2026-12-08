@@ -446,3 +446,9 @@ The API already had `DELETE /api/v1/courses/{id}` (admin only), but no page call
 
 **Not verified:** an actual delete on PostgreSQL through the page (the user's only course was not deleted); deleting a course with a very large number of passages (the ORM loads the course's documents and passages before deleting them).
 
+
+## Duplicate uploads shown as skipped, not failed (2026-12-08)
+
+On the user's Docker stack all 15 MWI Deep Learning PDFs were uploaded once (201), then the same upload loop ran a second time, so 14 files came back with "409 This file was already uploaded" as 14 red errors although nothing had failed. The backend log shows the two passes overlapping (two connections), which fits a second press of the button while the first loop was still running. The upload page now lists such files once as "already in this course and were skipped"; other upload errors are still shown as errors. The backend duplicate check (per course, by SHA-256) is unchanged.
+
+**Verified:** `compileall`. **Not verified:** the page was not reopened after the change and `check_local_integration.py` was not run (port 8000 is taken by the Docker stack).

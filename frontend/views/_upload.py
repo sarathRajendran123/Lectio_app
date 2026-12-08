@@ -68,14 +68,19 @@ def show_upload():
                                     key=f"upload_type_{i}_{f.name}", label_visibility="collapsed")
                 chosen.append((f, kind))
             if st.button(f"Upload & Process {len(chosen)} file(s)", type="primary"):
-                started = []
+                started, already = [], []
                 for f, kind in chosen:
                     with st.spinner(f"Uploading {f.name}…"):
                         result, err = safe_api_call(client.upload_artifact, course_id, f.getvalue(), f.name, kind)
-                    if err:
+                    if err and "already uploaded" in str(err):
+                        already.append(f.name)   # same file already in this course (e.g. the button was pressed twice)
+                    elif err:
                         st.error(f"{f.name}: upload failed: {err}")
                     else:
                         started.append((f.name, result["id"]))
+                if already:
+                    st.info(f"{len(already)} file(s) are already in this course and were skipped: "
+                            + ", ".join(already) + ". See Uploaded Artefacts for their status.")
                 if started:
                     st.success(f"{len(started)} of {len(chosen)} file(s) uploaded; processing runs in the background.")
                     _poll_many(client, course_id, started)
