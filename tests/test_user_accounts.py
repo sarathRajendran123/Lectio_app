@@ -39,3 +39,8 @@ def test_only_an_admin_can_set_another_users_password(client, headers):
     client.post("/api/v1/admin/users", headers=headers, json={"email": a, "full_name": "Lehrende", "password": "Lehr-Passwort-4", "role": "lecturer"})
     token = client.post("/api/v1/auth/login", json={"email": a, "password": "Lehr-Passwort-4"}).json()["access_token"]
     assert client.patch(f"/api/v1/admin/users/{b}", headers={"Authorization": f"Bearer {token}"}, json={"password": "Uebernommen-5"}).status_code == 403
+
+
+def test_the_31st_login_attempt_within_a_minute_is_refused(client):
+    codes = [client.post("/api/v1/auth/login", json={"email": "nobody@example.org", "password": "falsch-falsch"}).status_code for _ in range(31)]
+    assert set(codes[:30]) == {401} and codes[30] == 429, codes

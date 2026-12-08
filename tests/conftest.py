@@ -18,6 +18,18 @@ from main import app
 def client():
     with TestClient(app) as c: yield c
 
+@pytest.fixture(autouse=True)
+def _fresh_login_window(request):
+    # All tests share one client address, so the 30-logins-a-minute throttle would carry over between tests and fail
+    # whichever test happens to make the 31st login on a fast machine. Each test starts with an empty window.
+    if 'client' in request.fixturenames:
+        from api.v1.middleware.rate_limit import LoginRateLimit
+        node=request.getfixturevalue('client').app.middleware_stack
+        while node is not None:
+            if isinstance(node,LoginRateLimit):node.windows.clear();break
+            node=getattr(node,'app',None)
+    yield
+
 @pytest.fixture(scope='session')
 def headers(client):
     r=client.post('/api/v1/auth/login',json={'email':'admin@example.org','password':'LectioTestPassword!42'})
