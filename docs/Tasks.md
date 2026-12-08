@@ -21,6 +21,7 @@ Status: Done, In progress, Open. Update this file with every change (see `Rules.
 | Upload and reports | Several files per upload with a type guessed from the name (German and English); report pages read the nested findings, show assessment statistics and every check's real reason; admin can set a new password (lifts a lockout) (2026-11-18) |
 | Admin | Admin can delete a course from Admin Panel, Courses tab (two clicks); refused while an audit is running or paused; uploaded files removed from disk (2026-12-08) |
 | Team branch | `testing` merged locally (13 commits); one integration fix; review findings in `DEVELOPMENT_PROGRESS.md` (2026-11-18) |
+| Paperclip | Real Paperclip (2026.1117.0) as the outer layer: company, goal, Course Director on the process adapter, audit tasks handed to the lecturer through a human-only confirmation; `scripts/paperclip_setup.py`; three defects of the adapter found by the first real run and fixed (2026-11-20; Lectio in test mode) |
 | Retrieval speed | Each course's passages and vectors read once and reused until the course changes; cosine search with numpy; reranker scores reused (2026-11-16) |
 | Live model | claude-sonnet-5.5 with gpt-6.1-terra as fallback, chosen after a three-model comparison on the real course (2026-11-16) |
 | Live feedback | Provisional check of text being edited (level, objectives, evidence, uncertainty) in the Approval Center and the workbench; rules only |
@@ -40,7 +41,9 @@ Status: Done, In progress, Open. Update this file with every change (see `Rules.
 | Done 2026-11-13 | PostgreSQL rehearsal | whole suite passes on PostgreSQL 15 (299); three defects found and fixed |
 | High | First run of `.github/workflows/ci.yml` | written without access to GitHub Actions |
 | High | Evaluation with real MAAI course materials | labels and metrics: `docs/EVALUATION.md` |
-| Medium | External Paperclip integration (governance, budgets, audit log) | process adapter exists; decision paper for the supervisor in `docs/PAPERCLIP.md`, not yet decided |
+| High | Run the Paperclip set-up on the team's Windows machine with Lectio in live mode, before the December meeting | done here on Linux in test mode (2026-11-20); steps in `docs/PAPERCLIP.md` |
+| High | Record the supervisor's confirmation that option B meets the exposé | `docs/PAPERCLIP.md`, last section |
+| Low | Paperclip in `authenticated` mode with a board key; scheduled audits through Paperclip routines | not needed for a local demo |
 | Medium | Durable job queue for multi-instance deployment | scheduler is single-worker; restart recovery assumes one backend process |
 | Medium | Injection test against a live model | only run in test mode and with a stand-in model so far |
 | Medium | Real migration system (Alembic) | needs approval for a new dependency; schema file now complete and checked by a test |

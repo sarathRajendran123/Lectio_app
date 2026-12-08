@@ -452,3 +452,23 @@ The API already had `DELETE /api/v1/courses/{id}` (admin only), but no page call
 On the user's Docker stack all 15 MWI Deep Learning PDFs were uploaded once (201), then the same upload loop ran a second time, so 14 files came back with "409 This file was already uploaded" as 14 red errors although nothing had failed. The backend log shows the two passes overlapping (two connections), which fits a second press of the button while the first loop was still running. The upload page now lists such files once as "already in this course and were skipped"; other upload errors are still shown as errors. The backend duplicate check (per course, by SHA-256) is unchanged.
 
 **Verified:** `compileall`. **Not verified:** the page was not reopened after the change and `check_local_integration.py` was not run (port 8000 is taken by the Docker stack).
+## Paperclip run for real; test isolation fix (2026-11-20)
+
+Baseline: 410 passed, 1 failed, 6 skipped (model tests skipped). The failure was `test_only_an_admin_can_set_another_users_password`: all tests share one client address, so the login throttle (30 a minute) carried over from earlier tests and the 31st login was refused with 429. It depends on machine speed, which is why it passed on the team's laptop. `tests/conftest.py` now empties the throttle's window before each test, and a new test shows the 31st attempt within a minute is still refused.
+
+**Paperclip.** Installed Paperclip 2026.1117.0 (`npx paperclipai onboard --yes`, Node 24.22, embedded PostgreSQL, `local_trusted`) next to Lectio in test mode and ran governed audits of the sample course. Details, steps and the full list of what was and was not verified: `docs/PAPERCLIP.md`.
+
+- New `scripts/paperclip_setup.py`: company, goal, encrypted secret for the Lectio password, Course Director on the process adapter (not offered in Paperclip's agent form, so created through the API), and an audit task; reruns update instead of duplicating.
+- `scripts/paperclip_process.py` changed:
+  1. reads its task from its run record, because the process adapter sets no `PAPERCLIP_TASK_ID`; before, it audited but never checked out or handed over, and Paperclip woke it a second time for the missing comment, which started a duplicate audit;
+  2. creates a human-only confirmation card before moving the task to `in_review`, which Paperclip otherwise refuses (422 `invalid_issue_disposition`);
+  3. logs in with an account and renews the session (a fixed token expired after 15 minutes; live audits take longer);
+  4. wall-clock budget from `LECTIO_RUN_BUDGET_SECONDS`, default 3600 (was a fixed 540 s, which would have cancelled every live audit);
+  5. waits for paused audits instead of handing them over as finished;
+  6. hands a task over once on the over-budget path (it was twice: cancelled, then failed);
+  7. the handover comment lists each check's status, score and number of findings (no document text).
+- Result: task LEC-4 went `todo` -> `in_progress` -> `in_review` with one Paperclip run, one Lectio audit, the four checks in the comment and one pending human-only card. Accepting the card and marking the task done started nothing further; asking for the same task while one is open returns the open task.
+
+**Verified:** `tests/test_paperclip.py` (10 new) and the updated contract test; full suite **421 passed, 6 skipped** with `LECTIO_SKIP_MODEL_TESTS=1` (Linux, Python 3.13, SQLite).
+
+**Not verified:** Lectio in live mode under Paperclip; Windows; Paperclip's `authenticated` mode; the session renewal over a real 15-minute expiry (tested with a stand-in server); the six model tests (skipped in this run).

@@ -19,7 +19,7 @@ Suite: 329 passed, 2 skipped on SQLite (2026-11-16; two tests need PostgreSQL); 
 | 7 | Bloom classifier validation | Partly | 120-item set; agreement with provisional key 57.5% to 84.2%; challenge split 20.8% | key not lecturer-reviewed; model-assisted variant not measured (`--llm` not run) |
 | 8 | Extraction and retrieval evaluation | Partly | extraction and retrieval sets, metrics, real embedding and reranker models; umlaut tokeniser bug fixed | keys synthetic; fusion weakness across languages recorded, not fixed |
 | 9 | Approval, concurrency, recovery, security tests | Done | `test_phase2_resilience.py` (29), `test_phase2_access.py` (11) | concurrency only on SQLite; injection not run against a live model |
-| 10 | Paperclip integration or supervisor decision | Needs a decision | decision paper with three options in `docs/PAPERCLIP.md`; process adapter with mocked contract tests | no Paperclip installation; no decision recorded |
+| 10 | Paperclip integration or supervisor decision | Partly | option B built and run against a real Paperclip 2026.1117.0 on 2026-11-20: governed audit, handover to the lecturer, no duplicate audits; `tests/test_paperclip.py` (10) | Lectio in live mode under Paperclip; Windows; supervisor's confirmation not recorded |
 | 11 | Evaluation and ground-truth pipeline | Partly | `scripts/study.py`: issue sheet, blind export, precision / recall / F1 per dimension, kappa, draft ratings; `test_study_eval.py` (20) | no lecturer has labelled anything; adjudication between raters and confidence intervals not built |
 | 12 | Experiment runner and ablations | Partly | `scripts/run_experiment.py`, isolated server per run; 7-condition ablation run in test mode | no `--live` run, so model-dependent conditions (rules, gate retries) show no effect yet |
 | 13 | Research metrics and report outputs | Partly | JSON and Markdown reports from the study and experiment tools | no study data to report; interaction-log analysis beyond event counts not built |
@@ -55,7 +55,7 @@ Suite: 329 passed, 2 skipped on SQLite (2026-11-16; two tests need PostgreSQL); 
 1. Real MAAI course materials with permission to use them. *Update 2026-11-15:* one course received (MWI Deep Learning: module manual, organisation, 13 slide decks; no exam, no transcript). It runs through Lectio; see `docs/DEVELOPMENT_PROGRESS.md`. More courses, an exam or a portfolio task, and a transcript would allow all four dimensions.
 2. Lecturers who label: an issue list per course before seeing findings, and judgements of the exported findings and drafts.
 3. Live-model runs. *Update 2026-11-16:* first runs done: three models compared on the Bloom set and on a live audit of the real course ($0.224). Bloom with a model: 91.7 % agreement for the two stronger models. Still to be done: `scripts/run_experiment.py --live` and `scripts/evaluate_bloom.py --llm`.
-4. A supervisor decision on Paperclip (`docs/PAPERCLIP.md`).
+4. The supervisor's confirmation that Paperclip as the outer layer (option B, running since 2026-11-20) meets the exposé (`docs/PAPERCLIP.md`).
 
 **What must not be reported as a result.** Every figure measured so far is agreement with keys the developer wrote, on synthetic material, mostly in test mode. They show that the software computes what it should and where the rules fail; they say nothing about usefulness to lecturers.
 
@@ -79,7 +79,7 @@ Each deliverable named in the exposé or in the project description, checked aga
 | Pluggable agent pool: model, prompt and granularity variants, side-by-side view, preference logging | Done (test mode) | granularity added 2026-11-14; no live multi-model comparison run |
 | Experiment framework | Done (test mode) | 7-condition ablation run; no live run |
 | Lecturer can pause, override or redirect agents | Done | pause, change intent or rules, continue; cancel; dismissals (2026-11-14) |
-| Paperclip integration | Open | decision paper in `docs/PAPERCLIP.md` |
+| Paperclip integration | Done (test mode) | 2026-11-20: real Paperclip server, governed audit end to end with Lectio in test mode; live mode and supervisor confirmation open (`docs/PAPERCLIP.md`) |
 | Runs on PostgreSQL and in Docker | Done (test mode) | 299 tests on PostgreSQL; Docker end to end in test mode |
 | Architecture document | Done | `docs/Architecture.md` |
 | Evaluation with real MAAI material (precision / recall, generation quality, acceptance rate) | Partly | tooling ready; no material, no labels, no study |
@@ -88,4 +88,4 @@ Each deliverable named in the exposé or in the project description, checked aga
 | Semester 1 research report | Open | not in the repository |
 | Final comparative study report | Open | needs the study |
 
-Software deliverables (first fourteen rows): 13 Done, 1 Open (Paperclip), about 93 %. Research deliverables (last six rows): 1 Done, 2 Partly, 3 Open, about 33 %. All twenty: about 75 %. (Before 2026-11-14: about 80 %, 25 % and 65 %.) Several "Done" rows are verified in test mode only; see the notes.
+Software deliverables (first fourteen rows): 14 Done, about 100 % (2026-11-20; Paperclip in test mode only). Research deliverables (last six rows): 1 Done, 2 Partly, 3 Open, about 33 %. All twenty: about 80 %. (Before 2026-11-20: 93 %, 33 % and 75 %; before 2026-11-14: about 80 %, 25 % and 65 %.) Several "Done" rows are verified in test mode only; see the notes.

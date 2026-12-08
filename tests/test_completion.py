@@ -147,11 +147,14 @@ def test_paperclip_checkout_and_human_handoff_contract():
         if request.url.path.endswith('/checkout'):
             assert json.loads(request.content)['agentId']=='agent-1'
             return httpx.Response(200,json={'status':'in_progress'})
+        if request.url.path.endswith('/interactions'):
+            assert json.loads(request.content)['kind']=='request_confirmation'
+            return httpx.Response(201,json={'id':'interaction-1'})
         body=json.loads(request.content);assert body['status']=='in_review';assert 'human_approval_required' in body['comment']
         return httpx.Response(200,json=body)
     governance=PaperclipGovernance('https://paperclip.example','test','run-1','issue-1',httpx.MockTransport(handle))
     governance.checkout();governance.handoff({'run_id':'lectio-1','status':'waiting_for_human'});governance.close()
-    assert len(calls)==3
+    assert len(calls)==4   # identity, checkout, review confirmation, status change (real Paperclip needs the confirmation)
 
 def test_paperclip_never_retries_checkout_conflict():
     attempts=[]

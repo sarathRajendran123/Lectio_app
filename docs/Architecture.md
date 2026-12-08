@@ -65,4 +65,4 @@ Each generated support quotation is validated against the chunks supplied. A val
 Upload size, MIME and signature checks, Office archive expansion limits; parsing in a subprocess with timeout (and CPU/memory limits on Linux); two ingestion slots; exact-vector retrieval bounded to 10,000 chunks per course; audit wall-clock limit and cancellation; LLM output caps and one fallback attempt.
 
 ## Limits
-Audit admission uses a database lock, but dispatch, cancellation and restart recovery are single-worker. The database layer creates missing tables at start-up and is not a migration system. Paperclip is reachable through a process adapter only.
+Audit admission uses a database lock, but dispatch, cancellation and restart recovery are single-worker. The database layer creates missing tables at start-up and is not a migration system. Paperclip is the outer layer through its process adapter: one Paperclip task starts one audit and is handed to the lecturer (`docs/PAPERCLIP.md`); the agents inside an audit are not Paperclip agents.

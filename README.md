@@ -80,7 +80,7 @@ Existing databases: the changes reuse existing ORM tables; portable JSON compile
 
 ## Paperclip and evaluation
 
-See `docs/PAPERCLIP.md` for the process-adapter boundary and its verification limits. The inner LangGraph workflow remains in place. Full external Paperclip governance is still an integration task.
+Paperclip is the outer layer: a Paperclip company whose Course Director agent runs Lectio audits as governed tasks and hands each one to the lecturer for review. Set-up (`scripts/paperclip_setup.py`), what was verified and what was not: `docs/PAPERCLIP.md`. The inner LangGraph workflow is unchanged.
 
 See `docs/EVALUATION.md` for labelling and metric collection. Run `python scripts/evaluate.py reviewed-data.csv` to calculate precision, recall, acceptance rate and instructor quality from real labels. No research measurements have been fabricated.
 

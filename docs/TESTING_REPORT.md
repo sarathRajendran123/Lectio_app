@@ -57,6 +57,21 @@ python scripts/run_dataset.py datasets/en_algorithms   # against a running local
 `python -m pytest -q`: **77 passed, 1 skipped** (about 85 s). New file `tests/test_phase1_governance.py` (17 tests): intent versioning and validation; intent on every audit event and hand-over; a changed intent reaching later runs while earlier runs keep theirs; intent and constraints in the model prompt; decisions becoming constraints, supersede, retire, general vs course scope; a rejected draft not passing again; gate scoring; gate retry with adjusted instructions, intent kept and model switched; retry limit and no false pass; failed generations recorded; per-model-call logging without prompt text or secrets; trace order, linkage and hash-chain verification; ORM, SQL and tamper detection; briefing in plain language; per-finding and per-draft trace.
 Failures found while writing them and fixed: gate relevance compared singular and plural words as different (now 5-letter stems); a test assumed one start event per director task.
 
+## Update 2026-11-20 (Paperclip against a real server; throttle isolation)
+
+Baseline 410 passed, 1 failed, 6 skipped (`LECTIO_SKIP_MODEL_TESTS=1`, Linux, Python 3.13). After: **421 passed, 6 skipped** (186 s).
+
+| Test | What it shows |
+|---|---|
+| `test_paperclip.py` (10) | the task is read from the run record; checkout accepts a task already `in_progress`; a finished audit gets a human-only confirmation before `in_review`, with this run's scores only; a failed audit goes to `blocked` without a card; no task means no audit; a paused audit is waited for; an audit over budget is cancelled and handed over once; an expired Lectio session is renewed and the call repeated; a fixed expired token is not retried; the set-up keeps the password in a secret and gives Paperclip more time than the audit |
+| `test_user_accounts.py` (+1) | the 31st login attempt within a minute is refused (429) |
+
+Changed tests (assumptions outdated, each for a stated reason):
+- `test_paperclip_checkout_and_human_handoff_contract` (`test_completion.py`): a handover is now four calls, not three. The real Paperclip refuses `in_review` without a review path, so the confirmation call comes before the status change.
+- `tests/conftest.py`: an autouse fixture empties the login throttle's window before each test. Without it, `test_only_an_admin_can_set_another_users_password` failed whenever the earlier tests made 30 logins within a minute (fast machines); no test or threshold was relaxed.
+
+Run against a real Paperclip 2026.1117.0 and Lectio in test mode: see `docs/PAPERCLIP.md` (Verification). Not run: Lectio in live mode under Paperclip; Windows.
+
 ## Update 2026-11-18 (team branch merged; upload, reports, login, reasons)
 
 Baseline 332 passed, 2 skipped (before the merge). After merging `testing` and the fixes: **416 passed, 2 skipped** on SQLite (344 s). The merge brought the team's new tests; the first full run after the merge had 1 failure (412 passed), explained below.

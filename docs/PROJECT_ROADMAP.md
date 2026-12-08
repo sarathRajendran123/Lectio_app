@@ -28,4 +28,4 @@ Based on the exposé work plan (two semesters) and what exists today.
 6. UI speed and readability.
 
 ## Next
-Docker and PostgreSQL verification, evaluation on real course materials, Paperclip integration, durable queue (see `Tasks.md`).
+Docker and PostgreSQL verification, evaluation on real course materials, Paperclip in live mode on the team's machine (built and run in test mode 2026-11-20), durable queue (see `Tasks.md`).
