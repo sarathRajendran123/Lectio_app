@@ -413,6 +413,24 @@ New file `tests/test_course_delete.py` (3 tests): an admin deletes a course with
 
 Also checked: on the Docker stack (PostgreSQL) a course delete inside a rolled-back transaction passed all cascades; the Admin Panel Courses tab was opened in a browser and the confirmation shown and cancelled. Not run: a real delete through the page on PostgreSQL.
 
+## Update 2026-12-08 (wrongly typed files)
+
+`LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`: **421 passed, 8 skipped** (312 s, SQLite, test mode). New file `tests/test_file_types.py` (6 tests). `tests/test_phase2_access.py` got a request body for the new `PATCH /courses/{id}/artifacts/{artifact_id}` route: its outsider sweep calls every course route with valid input, and without a body the route answered 422 before the access check could answer 403. The outsider still gets 403 with a valid body. A first full run during editing had one failure in `test_defect_suite.py` that passed on its own straight after; it ran while agent files were being saved, so it is not counted as a defect.
+
+On the Docker stack (PostgreSQL, live mode): the type change and the upload page were exercised with a throwaway course and Streamlit's test runner, as described in `DEVELOPMENT_PROGRESS.md`. Not run: a full audit after correcting the user's course (model quota), the page in a real browser.
+
+## Update 2026-12-08 (four steps and plain page names)
+
+`LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`: **426 passed, 8 skipped** (326 s, SQLite, test mode), against 421 passed before this change. New file `tests/test_redesign_pages.py` (5 tests). `tests/test_audit_status_poll.py` expected the old status messages ("Audit complete", "finished with issues requiring review"); the messages now point to the new pages ("Check finished. Open 3. Results.", "Check finished with notes."), so the two expected strings were changed. The behaviour it tests (polling stops on a final status and shows a message) is unchanged. The polling function is no longer called by any page since the check moved to 2. Run check.
+
+`scripts/check_ui.py` (now walks both sidebar lists and clicks the what-if button) passed on all 13 pages against a throwaway API in test mode with its own temporary database. A reply on the findings board was posted through the page and became an "avoid" rule. The first what-if click crashed the page (the button wrote to its own widget key); fixed and re-run. On the Docker stack (PostgreSQL, live mode) all 13 pages opened without an error with a throwaway course, deleted afterwards. Not run: any page in a real browser, `scripts/check_browser.py`, a check run in live mode.
+
+## Update 2026-12-08 (file type from the text)
+
+`LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`: **433 passed, 8 skipped** (619 s, SQLite, test mode; slower than usual because the Docker stack was restarted during the run), against 426 before. New file `tests/test_type_from_text.py` (7 tests). The outsider sweep in `tests/test_phase2_access.py` covers the new GET route without changes (403).
+
+On the Docker stack (PostgreSQL, live mode, no model call involved): the new route and both pages rendered for the user's CS101 course without any click, and the file types were unchanged afterwards; the "Use slides" button was clicked on a throwaway course with a generated 9-page PDF (type became slides), which was then deleted. Not run: a real browser, scanned PDFs, other lecturers' files.
+
 ## Update 2026-12-08 (file review, agent communication, simpler interface)
 
 `LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`: **440 passed, 6 skipped** in 203 s (Linux, Python 3.13, SQLite, `RUNTIME_MODE=local_test`).
@@ -425,3 +443,7 @@ Changed tests:
 - `tests/test_phase1_governance.py`: the quality-gate event order now has an `agent_message` (the revision request) between `quality_check` and `retry`; the test also checks the message text.
 - `tests/test_audit_status_poll.py`: reads the status messages from the new Audit page (`_alignment_reports.py`) instead of the removed workbench page.
 - `scripts/check_browser.py`: follows the new page and button names.
+
+## Update 2026-12-12 (both redesigns merged)
+
+`LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`: **460 passed, 6 skipped** in 192 s (Linux, Python 3.13, SQLite, test mode). Changed: `tests/test_redesign_pages.py` reads the objectives table from `views/_course_structure.py` (the Results page was not kept). The two login tests that failed on `testing` alone (`test_user_accounts.py`, order-dependent login throttle) pass with the conftest fix of 2026-11-20.

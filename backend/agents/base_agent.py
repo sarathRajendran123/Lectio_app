@@ -17,6 +17,25 @@ from agents.graph.state import LectioWorkflowState, WorkflowError
 
 logger = logging.getLogger(__name__)
 
+TEACHING_TYPES = ("slides", "transcript", "reading", "other")   # the file types the content checks search
+DELIVERY_TYPES = ("slides", "transcript")
+
+
+def missing_material_reason(state, types, wanted: str, subject: str) -> Optional[str]:
+    """Why a check cannot run when no processed file of the types it searches exists, else None.
+    Searching an empty set would score every item 0 and read as a failing course, when the data is only missing
+    (or a file carries the wrong type, such as slides uploaded as a syllabus)."""
+    manifest = state.get("source_manifest")
+    if manifest is None:   # a state built without the file list (older runs, direct agent calls): make no claim
+        return None
+    done = [a for a in manifest if a.get("status") == "done"]
+    if any(a.get("type") in types for a in done):
+        return None
+    labels = sorted({a.get("type") for a in done if a.get("type")})
+    labelled = f" Your processed files are labelled: {', '.join(labels)}." if labels else ""
+    return (f"Not checked: no {wanted} uploaded, so there is nothing to compare {subject} with.{labelled} "
+            "If a file has the wrong type (for example lecture slides uploaded as a syllabus), change its type on the upload page and run the check again.")
+
 
 class BaseAgent:
     """

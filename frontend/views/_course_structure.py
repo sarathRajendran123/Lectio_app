@@ -64,9 +64,12 @@ def show_course_structure():
             "any time, it never duplicates or overwrites existing entries."
         )
 
-    tab1, tab2, tab3, tab4 = st.tabs([
-        "Modules", "Weeks & Topics", "Learning Objectives", "Assessments",
+    tab0, tab1, tab2, tab3, tab4 = st.tabs([
+        "Objectives found", "Modules", "Weeks & Topics", "Learning Objectives", "Assessments",
     ])
+
+    with tab0:
+        _objectives_found(client, course_id)
 
     with tab1:
         _show_modules(client, course_id, can_edit)
@@ -333,6 +336,61 @@ def _course_intent(client, course_id):
         st.caption(f"Active: version {current['version']}")
     rules, _ = safe_api_call(client.workbench, f"courses/{course_id}/constraints")
     if (rules or {}).get("active"):
-        with st.expander("Rules learned from your decisions"):
+        with st.expander(f"What the agents remember ({len(rules['active'])} rule(s) from your replies and draft decisions)"):
+            st.caption("\"Not a problem\" is not raised as new again; \"Do something else\" is followed by the agents and the "
+                       "draft writer. Forget removes a rule; its history is kept.")
             for c in rules["active"]:
-                st.write(f"{c['kind'].title()} ({'this course' if c['scope'] == 'course' else 'all your courses'}): {c['text']}")
+                x, y = st.columns([5, 1])
+                x.write(f"{c['kind'].title()} ({'this course' if c['scope'] == 'course' else 'all your courses'}): {c['text']}")
+                if y.button("Forget", key="forget" + c["id"], width="stretch"):
+                    _, err = safe_api_call(client.workbench, f"courses/{course_id}/constraints/{c['id']}/retire", "POST")
+                    st.error(err) if err else st.rerun()
+
+
+HOW_FOUND = {   # objective code prefix -> how the objective came into Lectio
+    "EXT": "Read from your file",
+    "DER": "Written by AI (no objectives were stated)",
+}
+
+
+def _objectives_found(client, cid):
+    """One table: every objective, how Lectio got it, and what the last audit said about teaching and testing."""
+    structure, err = safe_api_call(client.workbench, f"courses/{cid}/structure")
+    if err:
+        st.error(err); return
+    matrix, _ = safe_api_call(client.workbench, f"courses/{cid}/matrix")
+    artifacts, _ = safe_api_call(client.list_artifacts, cid)
+    files = {a["id"]: (a.get("original_filename") or a["filename"]) for a in (artifacts or {}).get("artifacts", [])}
+    rows = objective_rows(structure, matrix, files)
+    if not rows:
+        st.info("No learning objectives yet. They are read from a syllabus or module manual when an audit starts; "
+                "if none are stated, Lectio writes suggestions and marks them \"Written by AI\".")
+        return
+    found = sum(r["How it was found"] == "Read from your file" for r in rows)
+    written = sum(r["How it was found"].startswith("Written by AI") for r in rows)
+    st.write(f"{len(rows)} objectives: {found} read from your files, {written} written by AI, {len(rows) - found - written} added by you or from drafts.")
+    if (matrix or {}).get("stale"):
+        st.warning("Your files changed after the last audit. Run it again before relying on the Taught and Tested columns.")
+    st.dataframe(rows, width="stretch", hide_index=True)
+    st.caption("Objectives written by AI are suggestions: check them before relying on the scores. Edit them in the Learning Objectives tab.")
+
+
+def objective_rows(structure: dict, matrix: dict, files: dict) -> list:
+    """One row per objective: wording, how it was found, its source file, level, and what the last check said."""
+    checked = {r["outcome"]: r for r in (matrix or {}).get("rows", [])}
+    rows = []
+    for module in (structure or {}).get("modules", []):
+        for o in module.get("objectives", []):
+            code = o.get("code") or ""
+            row = checked.get(code, {})
+            how = HOW_FOUND.get(code.split("-")[0], "Added by you or from an approved draft") if code else "Added by you or from an approved draft"
+            score = row.get("content_score")
+            taught = ("Not checked" if row.get("content") in (None, "unknown", "not_assessable") and score is None
+                      else f"{row.get('content', '').replace('_', ' ')}" + (f" ({score:.0%})" if isinstance(score, (int, float)) else ""))
+            rows.append({"Code": code, "Objective": o["text"], "How it was found": how,
+                         "Source file": files.get(o.get("source_document_id") or "", "—"),
+                         "Thinking level": o.get("bloom_level") or "not set",
+                         "Taught?": taught if row else "No check yet",
+                         "Tested?": row.get("assessment", "No check yet") if row else "No check yet",
+                         "Part of": module["title"]})
+    return rows

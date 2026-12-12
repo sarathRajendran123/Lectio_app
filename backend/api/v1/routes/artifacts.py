@@ -4,6 +4,8 @@ POST   /api/v1/courses/{course_id}/artifacts         — Upload file
 GET    /api/v1/courses/{course_id}/artifacts         — List artifacts
 GET    /api/v1/courses/{course_id}/artifacts/{id}    — Get single artifact
 GET    /api/v1/courses/{course_id}/artifacts/{id}/status — Processing status
+GET    /api/v1/courses/{course_id}/artifacts/type-check — Type each file's text suggests
+PATCH  /api/v1/courses/{course_id}/artifacts/{id}    — Change the file's type
 DELETE /api/v1/courses/{course_id}/artifacts/{id}    — Delete artifact
 """
 
@@ -11,6 +13,7 @@ import logging
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile, status
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from auth.rbac import CurrentUser, get_current_user
@@ -145,6 +148,21 @@ async def list_artifacts(
     return ArtifactListResponse(total=total, artifacts=responses)
 
 
+# ── GET /courses/{course_id}/artifacts/type-check ─────────────────────────────
+
+@router.get("/{course_id}/artifacts/type-check")
+async def check_artifact_types(
+    course_id: UUID,
+    user:  CurrentUser  = Depends(get_current_user),
+    db:    AsyncSession = Depends(get_db, scope="function"),
+):
+    """For every processed file: the type its text suggests (rules, no model call) and whether it disagrees
+    with the type it was uploaded as. Read-only; changing the type stays the lecturer's click."""
+    await _assert_course_access(course_id, user, db)
+    from services.type_check import check_course
+    return {"files": await check_course(course_id, db)}
+
+
 # ── GET /courses/{course_id}/artifacts/{artifact_id} ──────────────────────────
 
 @router.get("/{course_id}/artifacts/{artifact_id}", response_model=ArtifactResponse)
@@ -220,6 +238,62 @@ async def delete_artifact(
     await db.execute(delete(Assessment).where(Assessment.id.in_(derived)))
     await repo.delete(artifact_id)
     logger.info(f"Artifact {artifact_id} deleted by {user.email}")
+
+
+# ── PATCH /courses/{course_id}/artifacts/{artifact_id} ────────────────────────
+
+class ArtifactTypeBody(BaseModel):
+    artifact_type: str = Field(min_length=3, max_length=30)
+
+
+@router.patch("/{course_id}/artifacts/{artifact_id}")
+async def change_artifact_type(
+    course_id:   UUID,
+    artifact_id: UUID,
+    body:        ArtifactTypeBody,
+    user: CurrentUser  = Depends(get_current_user),
+    db:   AsyncSession = Depends(get_db, scope="function"),
+):
+    """Correct a file's type (for example slides uploaded as a syllabus) without uploading it again.
+    The text and vectors stay; only the label the checks filter on changes. Questions read from the file while it was
+    an exam or assignment are removed when it no longer is one; objectives read from it stay for the lecturer to review."""
+    await _assert_course_access(course_id, user, db)
+    if body.artifact_type not in VALID_ARTIFACT_TYPES:
+        raise HTTPException(status_code=422, detail=f"artifact_type must be one of: {', '.join(VALID_ARTIFACT_TYPES)}")
+    from services.admission import assert_idle
+    await assert_idle(course_id, db)
+    artifact = await ArtifactRepository(db).get_by_id(artifact_id)
+    if not artifact or artifact.course_id != course_id:
+        raise HTTPException(status_code=404, detail="Artifact not found.")
+    old = artifact.artifact_type
+    if old == body.artifact_type:
+        return {"id": str(artifact_id), "artifact_type": old, "changed": False, "objectives_kept": 0, "assessments_removed": 0}
+    from sqlalchemy import select, delete, func
+    from db.models.artifact import Chunk
+    from db.models.course import Assessment, LearningObjective
+    from db.models.source_link import AssessmentSource
+    from services.course_model import ASSESSMENT_TYPES
+    removed = 0
+    if old in ASSESSMENT_TYPES and body.artifact_type not in ASSESSMENT_TYPES:
+        derived = select(AssessmentSource.assessment_id).where(AssessmentSource.artifact_id == artifact_id)
+        removed = await db.scalar(select(func.count(Assessment.id)).where(Assessment.id.in_(derived))) or 0
+        await db.execute(delete(Assessment).where(Assessment.id.in_(derived)))
+    for chunk in (await db.scalars(select(Chunk).where(Chunk.artifact_id == artifact_id))).all():
+        chunk.metadata_ = {**(chunk.metadata_ or {}), "artifact_type": body.artifact_type}   # BM25 reads the type from here
+    artifact.artifact_type = body.artifact_type
+    kept = await db.scalar(select(func.count(LearningObjective.id)).where(LearningObjective.source_document_id == artifact_id)) or 0
+    from services.model_version import touch_course
+    await touch_course(course_id, db)
+    await db.flush()
+    from services.document_cleanup import invalidate_artifact
+    await invalidate_artifact(course_id, artifact_id)
+    from services import trace
+    await trace.aemit("artifact_type_changed", {"artifact_id": str(artifact_id), "from": old, "to": body.artifact_type,
+                      "assessments_removed": removed, "objectives_kept": kept},
+                      db=db, subject=("artifact", artifact_id), course_id=str(course_id), agent="lecturer")
+    logger.info(f"Artifact {artifact_id} type {old} -> {body.artifact_type} by {user.email}")
+    return {"id": str(artifact_id), "artifact_type": body.artifact_type, "changed": True,
+            "objectives_kept": kept, "assessments_removed": removed}
 
 
 # ── Helper ────────────────────────────────────────────────────────────────────

@@ -87,8 +87,19 @@ def show_reports():
         st.info("Create a course and upload files first."); return
     cid = course["id"]
     key = "live_run_" + cid
+    from views._upload import audit_precheck
+    files, _ = safe_api_call(client.list_artifacts, cid)
+    checks, _ = safe_api_call(client.check_types, cid)
+    warnings = audit_precheck(files or {}, checks)
+    anyway = True
+    if warnings and not st.session_state.get(key):
+        with st.container(border=True):
+            st.markdown("**Before you start**")
+            for line in warnings:
+                st.warning(line)
+            anyway = st.checkbox("Run the audit anyway", key="anyway_" + cid)
     left, right = st.columns([1, 3])
-    if left.button("Run audit", type="primary", width="stretch", disabled=bool(st.session_state.get(key))):
+    if left.button("Run audit", type="primary", width="stretch", disabled=bool(st.session_state.get(key)) or not anyway):
         result, err = safe_api_call(client.run_audit, cid)
         if err:
             st.error(err)
@@ -210,6 +221,14 @@ def _what_to_fix(client, course_id, run_reports):
         _finding_card(client, course_id, meta, g, full, sources)
 
 
+REPLIES = {   # what the lecturer can answer, and the decision the API stores for it (rules: see Course setup)
+    "Agree, this is a real problem": "approved",
+    "Not a problem (the agents will not raise it again)": "rejected",
+    "Do something else (tell the agents what)": "revised",
+    "Not sure yet": "needs_review",
+}
+
+
 def _finding_card(client, course_id, meta, g, full, sources):
     with st.container(border=True):
         title = g["gap_type"].replace("_", " ").capitalize()
@@ -240,14 +259,17 @@ def _finding_card(client, course_id, meta, g, full, sources):
             with st.spinner("Writing a grounded draft…"):
                 result, err = safe_api_call(client.workbench, f"courses/{course_id}/generate", "POST", body)
             st.error(err) if err else st.success(f"Draft written: '{result[0]['title']}'. It is waiting in 3 · Drafts.")
-        with b.popover("Agree / dismiss"):
-            decision = st.radio("Your decision", ["approved", "rejected"], key="dec" + g["id"],
-                                format_func=lambda d: "Agree: this needs fixing" if d == "approved" else "Dismiss: not a real problem")
-            why = st.text_input("Why (dismissed findings are not raised as new again)", key="why" + g["id"])
-            if st.button("Save decision", key="save" + g["id"]):
-                _, err = safe_api_call(client.workbench, f"reports/{meta['id']}/findings/{g['id']}/review", "POST",
-                                       {"decision": decision, "rationale": why})
-                st.error(err) if err else st.success("Saved. It shapes the next audit.")
+        with b.popover("Reply to the agents"):
+            with st.form("reply" + g["id"]):
+                choice = st.radio("Your answer", list(REPLIES), key="dec" + g["id"])
+                why = st.text_input("Why (the agents remember this)", key="why" + g["id"])
+                instead = st.text_area("What should be done instead (for \"Do something else\")", key="instead" + g["id"])
+                send = st.form_submit_button("Save reply")
+            if send:
+                body = {"decision": REPLIES[choice], "rationale": why, "revised_recommendation": instead or None}
+                result, err = safe_api_call(client.workbench, f"reports/{meta['id']}/findings/{g['id']}/review", "POST", body)
+                st.error(err) if err else st.success(
+                    "Saved." + (" The agents follow it from the next audit on." if (result or {}).get("constraint_id") else ""))
         if c.checkbox("How was this found?", key="trace" + g["id"]):
             trace, err = safe_api_call(client.workbench, f"findings/{g['id']}/trace")
             if err:

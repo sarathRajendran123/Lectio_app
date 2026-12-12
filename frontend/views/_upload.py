@@ -40,10 +40,15 @@ def show_upload():
     if rerr:
         st.warning(rerr)
     reviews = reviews or {}
+    if st.session_state.get("type_changed"):
+        st.success(st.session_state.pop("type_changed"))
+    checks, _ = safe_api_call(client.check_types, cid)   # read-only; a failure only hides the notes
+    notes = type_notes(checks)
+    suggested = {c["artifact_id"]: c["suggested_type"] for c in (checks or {}).get("files", []) if c.get("mismatch")}
     ready = sum(1 for f in files if f["processing_status"] == "done")
     st.subheader(f"Your files ({ready} of {len(files)} ready, {len(reviews)} reviewed)")
     for f in files:
-        _file_card(client, cid, f, reviews.get(f["id"]))
+        _file_card(client, cid, f, reviews.get(f["id"]), notes.get(f["id"]), suggested.get(f["id"]))
     if ready:
         st.divider()
         st.caption("When your files are in, compare them with each other in step 2.")
@@ -52,7 +57,8 @@ def show_upload():
 
 
 def _upload_form(client, course_id):
-    default = st.selectbox("Default type", ARTIFACT_TYPES, format_func=TYPE_LABELS.get,
+    st.caption(TYPE_GUIDE)
+    default = st.selectbox("Default type", ARTIFACT_TYPES, index=ARTIFACT_TYPES.index("slides"), format_func=TYPE_LABELS.get,
                            help="Used for every file unless the file name suggests another type. You can change each one below.")
     uploaded = st.file_uploader("Choose files", type=FILE_TYPES, accept_multiple_files=True,
                                 help="PDF, DOCX, PPTX, TXT, MD or VTT, up to 50 MB each. You can select several files at once.")
@@ -84,7 +90,7 @@ def _upload_form(client, course_id):
             st.button("Show my files", on_click=lambda: None)
 
 
-def _file_card(client, course_id, f, review):
+def _file_card(client, course_id, f, review, note=None, suggested=None):
     status = f["processing_status"]
     with st.container(border=True):
         a, b, c = st.columns([5, 2, 3])
@@ -98,6 +104,11 @@ def _file_card(client, course_id, f, review):
         if f.get("processing_error"):
             st.error(f["processing_error"])
         key = f["id"]
+        if note and suggested:
+            n1, n2 = st.columns([4, 1])
+            n1.warning(note + " The checks only read the types they expect, so a wrong type gives empty results.")
+            if n2.button(f"Use {TYPE_LABELS.get(suggested, suggested)}", key="use_type" + key, type="primary", width="stretch"):
+                _change_type(client, course_id, key, suggested)
         if status == "done":
             label = "Review again" if review else "Review this file"
             if c.button(label, key="review" + key, type="secondary" if review else "primary", width="stretch"):
@@ -120,10 +131,26 @@ def _file_card(client, course_id, f, review):
             with st.expander("Review result", expanded=st.session_state.get("open_review") == key):
                 render_file_review(client, course_id, review)
         with st.popover("More"):
+            new_type = st.selectbox("File type", ARTIFACT_TYPES, index=ARTIFACT_TYPES.index(f["artifact_type"]) if f["artifact_type"] in ARTIFACT_TYPES else 0,
+                                    format_func=TYPE_LABELS.get, key="type_pick" + key,
+                                    help="No new upload is needed. Run the audit again afterwards.")
+            if st.button("Change type", key="type_set" + key, disabled=new_type == f["artifact_type"]):
+                _change_type(client, course_id, key, new_type)
+            st.divider()
             if confirm_action(key=f"del_{key}", label="Delete this file",
                               message="Delete this file and everything extracted from it? Reports already made keep their text."):
                 _, err = safe_api_call(client.delete_artifact, course_id, key)
                 st.error(err) if err else st.rerun()
+
+
+def _change_type(client, course_id, artifact_id, new_type):
+    done, err = safe_api_call(client.change_artifact_type, course_id, artifact_id, new_type)
+    if err:
+        st.error(err); return
+    kept = (done or {}).get("objectives_kept")
+    st.session_state["type_changed"] = f"Type changed to {TYPE_LABELS.get(new_type, new_type)}." + (
+        f" {kept} objective(s) read from this file were kept; check them in Course setup." if kept else "") + " Run the audit again to update the scores."
+    st.rerun()
 
 
 def render_file_review(client, course_id, review):
@@ -174,21 +201,60 @@ def render_file_review(client, course_id, review):
 
 _NAME_HINTS = [   # file-name words (English and German) that say what a document is; first match wins
     ("module_manual", ("modulhandbuch", "module_manual", "module manual", "modulbeschreibung", "handbook")),
-    ("syllabus",      ("syllabus", "lehrplan")),
-    ("exam",          ("exam", "klausur", "prüfung", "pruefung")),
+    ("syllabus",      ("syllabus", "lehrplan", "organisation", "organization", "course_info", "kursinfo")),
+    ("exam",          ("exam", "klausur", "prüfung", "pruefung", "quiz", "test_")),
     ("transcript",    ("transcript", "transkript", ".vtt")),
     ("assignment",    ("assignment", "exercise", "übung", "uebung", "aufgabe", "worksheet")),
     ("schedule",      ("schedule", "zeitplan", "semesterplan")),
+    ("slides",        ("slides", "folien", "lecture", "vorlesung", "präsentation", "praesentation", "presentation", ".pptx")),
 ]
+
+TYPE_GUIDE = ("Lecture slides and notes: slides. Exam, quiz or test: exam. Exercise sheet or homework: assignment. "
+              "Course description or organisation: syllabus. Module handbook: module_manual. "
+              "The type decides what each check compares, so a wrong type gives empty results.")
 
 
 def guess_artifact_type(filename: str, default: str) -> str:
-    """Suggested type from the file name; the lecturer can change it. Falls back to the chosen default."""
+    """Suggested type from the file name; the lecturer can change it. A numbered file ("01_Einführung.pdf") is
+    usually one lecture of a series, so it is suggested as slides. Falls back to the chosen default."""
     name = (filename or "").lower()
     for kind, words in _NAME_HINTS:
         if any(w in name for w in words):
             return kind
+    import re
+    if re.search(r"(?:^|[_\s-])(?:vl|l|lec|kap|ch)?\d{1,2}[_\s.-]", name):   # "01_Einführung.pdf", "MWI_DL_02_...", "VL3 ..."
+        return "slides"
     return default
+
+
+def type_notes(checks) -> dict:
+    """File id -> one plain sentence for each file whose text suggests another type than the one it was uploaded as."""
+    notes = {}
+    for f in ((checks or {}).get("files", []) if isinstance(checks, dict) else checks or []):
+        if f.get("mismatch"):
+            notes[f["artifact_id"]] = (f"{f['filename']} was uploaded as {f['artifact_type'].replace('_', ' ')}, but its text looks like "
+                                       f"{f['suggested_type'].replace('_', ' ')}: " + "; ".join(f.get("reasons", [])) + ".")
+    return notes
+
+
+def audit_precheck(data, checks=None) -> list:
+    """Plain warnings for missing kinds of files, shown before an audit starts. A check without its files would
+    otherwise run on nothing. `checks`: the type check of the files' text, whose disagreements are listed too."""
+    artifacts = (data.get("artifacts", []) if isinstance(data, dict) else data) or []
+    types = [a.get("artifact_type") for a in artifacts if a.get("processing_status") == "done"]
+    if not types:
+        return ["No processed files yet. Upload the course files first, or wait until processing has finished."]
+    counts = ", ".join(f"{t}: {types.count(t)}" for t in sorted(set(types)))
+    lines = []
+    if not any(t in ("slides", "transcript", "reading", "other") for t in types):
+        lines.append(f"No lecture slides, transcript or reading (your files: {counts}). The checks of what is taught will show "
+                     "\"Not checked\". If your lecture files were uploaded as syllabus, change their type on 1 · Documents (More > Change type).")
+    if not any(t in ("exam", "assignment", "assessment") for t in types):
+        lines.append("No exam, quiz or exercise sheet. The two checks of what is tested will show \"Not checked\" until you upload one.")
+    notes = type_notes(checks) if checks else {}
+    if notes:
+        lines.append("Possibly the wrong file type (judged from the text; change it on 1 · Documents): " + " ".join(notes.values()))
+    return lines
 
 
 def _poll_many(client, course_id, started):
