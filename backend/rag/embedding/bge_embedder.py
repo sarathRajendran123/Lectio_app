@@ -8,6 +8,7 @@ LECTIO — Local multilingual embedder (default: BAAI/bge-m3, German + English)
   - Embedding is CPU-bound: texts are encoded in batches of 32.
 """
 
+import threading
 import hashlib
 import logging
 import os
@@ -41,6 +42,7 @@ class BGEEmbedder:
     """
 
     _instance = None
+    _lock = threading.Lock()   # one load per process, even when the four checks start at the same time
 
     def __init__(self, model_name: str = BGE_MODEL_NAME, device: str = "cpu"):
         self.model_name = model_name
@@ -52,13 +54,20 @@ class BGEEmbedder:
     def get_instance(cls, device: str = "cpu") -> "BGEEmbedder":
         """Return singleton instance (model loaded once per process)."""
         if cls._instance is None:
-            from config import settings
-            cls._instance = cls(model_name=settings.embedding_model, device=device)
+            with cls._lock:
+                if cls._instance is None:
+                    from config import settings
+                    cls._instance = cls(model_name=settings.embedding_model, device=device)
         return cls._instance
 
     def _load(self):
         if self._model is not None:
             return
+        with type(self)._lock:
+            if self._model is None:
+                self._load_now()
+
+    def _load_now(self):
         try:
             from sentence_transformers import SentenceTransformer
             logger.info(f"Loading embedding model: {self.model_name} on {self.device}")

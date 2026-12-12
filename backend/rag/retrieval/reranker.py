@@ -20,6 +20,7 @@ Threshold filtering:
   This prevents low-quality chunks padding the context window.
 """
 
+import threading
 import logging
 import math
 from typing import List, Optional
@@ -44,6 +45,7 @@ class CrossEncoderReranker:
     """
 
     _instance: Optional["CrossEncoderReranker"] = None
+    _lock = threading.Lock()   # one load per process, even when the four checks start at the same time
 
     def __init__(self, model_name: str = RERANK_MODEL):
         self.model_name = model_name
@@ -53,13 +55,20 @@ class CrossEncoderReranker:
     @classmethod
     def get_instance(cls) -> "CrossEncoderReranker":
         if cls._instance is None:
-            from config import settings
-            cls._instance = cls(settings.rerank_model)
+            with cls._lock:
+                if cls._instance is None:
+                    from config import settings
+                    cls._instance = cls(settings.rerank_model)
         return cls._instance
 
     def _load(self):
         if self._model is not None:
             return
+        with type(self)._lock:
+            if self._model is None:
+                self._load_now()
+
+    def _load_now(self):
         try:
             from sentence_transformers import CrossEncoder
             logger.info(f"Loading cross-encoder: {self.model_name}")

@@ -549,3 +549,9 @@ Two redesigns were made in parallel on 8 Dec from the same commit (702f0bb): the
 **Verified:** full suite 460 passed, 6 skipped (`LECTIO_SKIP_MODEL_TESTS=1`, Linux, test mode), including the other branch's new tests (`test_file_types`, `test_type_from_text`, `test_redesign_pages`, the objectives-table test now reads `_course_structure.py`); `scripts/check_ui.py` on all six pages; in Chrome: a 9-page deck uploaded as syllabus showed the type note, the pre-check kept Run audit off, "Use Slides" changed the type; the full walkthrough and `scripts/check_browser.py` passed.
 
 **Not verified:** live mode; Windows; the "What would this change in the scores?" button per draft from the other branch was not carried over (the route stays; the Drafts page shows the projection for all approved drafts).
+
+## Live audit ran out of memory: models loaded once per check (2026-12-12)
+
+First live audit on the team's Windows laptop failed with "Workflow worker failed"; the backend log showed BGE-M3's weights loaded about five times in the worker, then `memory allocation of 8000064 bytes failed`. The four checks start concurrently and `BGEEmbedder._load` / `CrossEncoderReranker._load` (and both `get_instance`) had no lock, so every check that arrived before the first load finished loaded its own copy (about 2 GB each). Both now load under a class lock (double-checked), so one copy per process. The bug predates the December changes; it only shows in live mode on machines with limited memory.
+
+**Verified:** new `tests/test_model_load_once.py` (2 tests, six threads at once with a slow stand-in model: one load each for the embedder and the reranker; both fail without the fix); full suite 462 passed, 6 skipped. **Not verified:** the live audit on the laptop after the fix.
