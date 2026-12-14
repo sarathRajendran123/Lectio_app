@@ -555,3 +555,9 @@ Two redesigns were made in parallel on 8 Dec from the same commit (702f0bb): the
 First live audit on the team's Windows laptop failed with "Workflow worker failed"; the backend log showed BGE-M3's weights loaded about five times in the worker, then `memory allocation of 8000064 bytes failed`. The four checks start concurrently and `BGEEmbedder._load` / `CrossEncoderReranker._load` (and both `get_instance`) had no lock, so every check that arrived before the first load finished loaded its own copy (about 2 GB each). Both now load under a class lock (double-checked), so one copy per process. The bug predates the December changes; it only shows in live mode on machines with limited memory.
 
 **Verified:** new `tests/test_model_load_once.py` (2 tests, six threads at once with a slow stand-in model: one load each for the embedder and the reranker; both fail without the fix); full suite 462 passed, 6 skipped. **Not verified:** the live audit on the laptop after the fix.
+
+## Replies to findings are visible and filterable (2026-12-14)
+
+Before, a reply to a finding was stored but left the card unchanged, so after a reload a lecturer could not tell which findings were already answered. Now each card shows the latest reply with its date and reason, the popover reads "Change your reply" once answered, the page reloads after saving (with a confirmation above the list), and a "Your answer" filter (Not answered yet / Agreed / Dismissed / Something else / not sure / All, with counts) opens on "Not answered yet". A finding matched to a dismissal from an earlier audit counts as dismissed. Frontend only; the replies come from the existing `GET /reports/{id}/finding-decisions`.
+
+**Verified:** `tests/test_finding_answers.py` (3); full suite 465 passed, 6 skipped; in Chrome: replying "Agree" moved the finding from "Not answered yet" to "Agreed" and its card showed "You agreed on 14 Dec 2026 · why: …"; `scripts/check_ui.py` passes on all pages.

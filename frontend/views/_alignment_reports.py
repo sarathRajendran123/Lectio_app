@@ -191,11 +191,14 @@ def _score_cards(run_reports):
 
 def _what_to_fix(client, course_id, run_reports):
     """Every finding of the audit in one list, most serious first, with its evidence, the cross-check and what to do."""
-    items, chunk_ids = [], set()
+    items, chunk_ids, answers = [], set(), {}
     for meta in run_reports:
         report, err = safe_api_call(client.get_report, meta["id"])
         if err:
             st.error(err); continue
+        decisions, _ = safe_api_call(client.workbench, f"reports/{meta['id']}/finding-decisions")
+        for d in decisions or []:          # oldest first, so the latest answer per finding wins
+            answers[d["gap_id"]] = d
         stored = {g.get("gap_id"): g for g in ((report.get("findings") or {}).get("gaps") or [])}
         for g in report.get("gaps", []):
             full = stored.get(g["id"], {})
@@ -212,13 +215,60 @@ def _what_to_fix(client, course_id, run_reports):
     rank = {"critical": 0, "warning": 1, "info": 2}
     items.sort(key=lambda x: (x[1]["is_resolved"], rank.get(x[1]["severity"], 3)))
     show = st.segmented_control("Show", ["Serious (critical and warning)", "All"], default="Serious (critical and warning)")
+    shown = [x for x in items if show == "All" or x[1]["severity"] in ("critical", "warning")]
+    group = {x[1]["id"]: answer_group(answers.get(x[1]["id"]), x[2]) for x in shown}
+    per = {k: sum(1 for v in group.values() if v == k) for k in ANSWER_GROUPS}
+    pick = st.segmented_control("Your answer", list(ANSWER_GROUPS) + ["All"], default="Not answered yet",
+                                   format_func=lambda k: f"{k} ({per[k] if k in per else len(shown)})", key="answer_filter_" + course_id)
     counts = {s: sum(1 for _, g, _ in items if g["severity"] == s) for s in rank}
     st.caption(f"{counts['critical']} critical, {counts['warning']} warning, {counts['info']} info. Findings another agent disputed "
-               "were lowered one level and show both views.")
-    for meta, g, full in items:
-        if show != "All" and g["severity"] not in ("critical", "warning"):
-            continue
-        _finding_card(client, course_id, meta, g, full, sources)
+               "were lowered one level and show both views. Reply to a finding and it moves out of \"Not answered yet\".")
+    saved = st.session_state.pop("reply_saved", None)
+    if saved:
+        st.success(saved[1])
+    listed = [x for x in shown if pick in (None, "All") or group[x[1]["id"]] == pick]
+    if not listed:
+        st.success("Nothing left to answer here." if pick == "Not answered yet" else "No findings with this answer.")
+    for meta, g, full in listed:
+        _finding_card(client, course_id, meta, g, full, sources, answers.get(g["id"]))
+
+
+ANSWER_GROUPS = {   # filter label -> the stored decisions that belong to it
+    "Not answered yet": (None,),
+    "Agreed": ("approved",),
+    "Dismissed": ("rejected", "earlier"),
+    "Something else / not sure": ("revised", "needs_review"),
+}
+ANSWER_LINE = {
+    "approved": ":green-badge[You agreed]",
+    "rejected": ":gray-badge[You dismissed this]",
+    "revised": ":blue-badge[You asked for something else]",
+    "needs_review": ":orange-badge[You are not sure yet]",
+}
+
+
+def answer_group(decision, full) -> str:
+    """Which filter a finding falls under: the lecturer's latest reply, or a dismissal carried over from an earlier audit."""
+    key = (decision or {}).get("decision") or ("earlier" if (full or {}).get("dismissed_by") else None)
+    return next((group for group, keys in ANSWER_GROUPS.items() if key in keys), "Not answered yet")
+
+
+def answer_text(decision, full) -> str:
+    """One line on the card saying what the lecturer answered, when, and why. Empty when not answered."""
+    if not decision:
+        return ":gray-badge[Dismissed by you in an earlier audit]" if (full or {}).get("dismissed_by") else ""
+    when = str(decision.get("created_at") or "")[:10]
+    try:
+        from datetime import date
+        when = date.fromisoformat(when).strftime("%d %b %Y")
+    except ValueError:
+        pass
+    line = ANSWER_LINE.get(decision["decision"], decision["decision"]) + (f" on {when}" if when else "")
+    if decision.get("revised_recommendation"):
+        line += f" · instead: {decision['revised_recommendation'][:300]}"
+    if decision.get("rationale"):
+        line += f" · why: {decision['rationale'][:300]}"
+    return line
 
 
 REPLIES = {   # what the lecturer can answer, and the decision the API stores for it (rules: see Course setup)
@@ -229,11 +279,14 @@ REPLIES = {   # what the lecturer can answer, and the decision the API stores fo
 }
 
 
-def _finding_card(client, course_id, meta, g, full, sources):
+def _finding_card(client, course_id, meta, g, full, sources, decision=None):
     with st.container(border=True):
         title = g["gap_type"].replace("_", " ").capitalize()
         st.markdown(f"{severity_chip(g['severity'])} **{title}** · {REPORT_LABELS.get(meta['report_type'], meta['report_type'])}"
                     + (" · resolved" if g["is_resolved"] else ""))
+        mine = answer_text(decision, full)
+        if mine:
+            st.markdown(mine)
         st.write(g["description"])
         st.write("**What to do:** " + g["recommendation"])
         peer = g.get("peer_review")
@@ -259,7 +312,7 @@ def _finding_card(client, course_id, meta, g, full, sources):
             with st.spinner("Writing a grounded draft…"):
                 result, err = safe_api_call(client.workbench, f"courses/{course_id}/generate", "POST", body)
             st.error(err) if err else st.success(f"Draft written: '{result[0]['title']}'. It is waiting in 3 · Drafts.")
-        with b.popover("Reply to the agents"):
+        with b.popover("Change your reply" if decision else "Reply to the agents"):
             with st.form("reply" + g["id"]):
                 choice = st.radio("Your answer", list(REPLIES), key="dec" + g["id"])
                 why = st.text_input("Why (the agents remember this)", key="why" + g["id"])
@@ -268,8 +321,13 @@ def _finding_card(client, course_id, meta, g, full, sources):
             if send:
                 body = {"decision": REPLIES[choice], "rationale": why, "revised_recommendation": instead or None}
                 result, err = safe_api_call(client.workbench, f"reports/{meta['id']}/findings/{g['id']}/review", "POST", body)
-                st.error(err) if err else st.success(
-                    "Saved." + (" The agents follow it from the next audit on." if (result or {}).get("constraint_id") else ""))
+                if err:
+                    st.error(err)
+                else:
+                    # Reload so the card shows the answer and the filter counts are current.
+                    st.session_state["reply_saved"] = (g["id"], f"Reply saved for \"{title}\"." + (
+                        " The agents follow it from the next audit on." if (result or {}).get("constraint_id") else ""))
+                    st.rerun()
         if c.checkbox("How was this found?", key="trace" + g["id"]):
             trace, err = safe_api_call(client.workbench, f"findings/{g['id']}/trace")
             if err:
