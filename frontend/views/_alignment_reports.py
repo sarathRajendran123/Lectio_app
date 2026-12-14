@@ -127,9 +127,12 @@ def show_reports():
                           + (" (latest)" if k == order[0] else ""))
     run_reports = by_run[run_id]
     _score_cards(run_reports)
-    fix, talk, details, adopt = st.tabs(["What to fix", "How the agents worked it out", "Details per check", "If drafts are adopted"])
+    fix, team, talk, details, adopt = st.tabs(["What to fix", "Agent company", "How the agents worked it out",
+                                               "Details per check", "If drafts are adopted"])
     with fix:
         _what_to_fix(client, cid, run_reports)
+    with team:
+        render_company(client, run_id)
     with talk:
         render_conversation(client, run_id)
     with details:
@@ -357,8 +360,52 @@ def render_conversation(client, run_id):
         avatar = "assistant" if m["from"] != "lecturer" else "user"
         with st.chat_message(avatar):
             verdict = f" · :{'green' if m['verdict'] == 'agrees' else 'orange'}-badge[{m['verdict']}]" if m.get("verdict") else ""
-            st.markdown(f"**{m['from_name']}** \u2192 {m['to_name']} · _{m['kind'].replace('_', ' ')}_{verdict}")
+            who = f"**{m['from_name']}**" + (f" ({m['from_unit']})" if (m.get("from_unit") or "").startswith("Division") else "")
+            st.markdown(f"{who} \u2192 {m['to_name']} · _{m['kind'].replace('_', ' ')}_{verdict}")
             st.write(m["text"])
+
+
+COMPANY_COLUMNS = {   # API field -> column heading in the activity table
+    "role": "Role", "status": "In this audit", "tasks_received": "Tasks received", "messages_sent": "Messages sent",
+    "messages_received": "Messages received", "findings": "Findings", "drafts": "Drafts",
+    "quality_checks": "Quality checks", "drafts_sent_back": "Drafts sent back", "decisions": "Decisions",
+    "model_calls": "Model calls", "tokens": "Tokens", "seconds": "Seconds", "limit": "Limit it works under",
+}
+
+
+def company_rows(members: list, unit: str) -> list:
+    """Activity table rows for one unit; columns that are zero for everyone in the unit are left out."""
+    rows = [m for m in members if m["unit"] == unit]
+    keep = [k for k in COMPANY_COLUMNS if k in ("role", "status", "limit") or any(m.get(k) for m in rows)]
+    return [{COMPANY_COLUMNS[k]: m.get(k) for k in keep} for m in rows]
+
+
+def render_company(client, run_id):
+    """Lectio as the agent company of the project description, with what each member did in this audit."""
+    data, err = safe_api_call(client.workbench, f"runs/{run_id}/company")
+    if err:
+        st.error(err); return
+    t = data["totals"]
+    st.caption("Lectio is organised like the agent company in the project description: the lecturer at the top, the "
+               "Stakeholder as their contact, the Course Director handing out tasks to two divisions, and a pool of "
+               "swappable models. Every number below is counted from this audit's tamper-evident log (integrity: "
+               + ("verified" if data["integrity"].get("valid") else "BROKEN") + ").")
+    a, b, c, d = st.columns(4)
+    a.metric("Tasks handed out", t["tasks_handed_out"])
+    b.metric("Messages between agents", t["messages_between_agents"], help="Cross-check questions and answers, draft requests and replies, revision requests")
+    c.metric("Model calls", t["model_calls"], help="0 in test mode: no AI model is called")
+    d.metric("Tokens used", f"{t['tokens']:,}")
+    st.graphviz_chart(data["org_chart_dot"], width="stretch")
+    for unit in data["units"]:
+        if unit["key"] == "pool":
+            p = data["pool"]
+            st.markdown(f"**{unit['name']}** · {unit['purpose']}")
+            st.write(f"Models: {', '.join(p['models']) or 'none configured'} · prompt styles: {', '.join(p['prompt_styles'])} "
+                     f"· levels of detail: {', '.join(p['granularity'])}. Choose them under 3 · Drafts → Write a new draft "
+                     "→ More options; the variants appear side by side.")
+            continue
+        st.markdown(f"**{unit['name']}** · {unit['purpose']}")
+        st.dataframe(company_rows(data["members"], unit["key"]), width="stretch", hide_index=True)
 
 
 def has_statistics(report: dict) -> bool:

@@ -65,7 +65,9 @@ def as_conversation(events: list) -> list:
             to = p.get("to")
             text = ("All steps are done; the run ends." if to in ("__end__", None) else
                     f"Please run your step. Finished so far: {', '.join(p.get('completed_dimensions') or []) or 'nothing yet'}.")
+        from services.agent_company import unit_label
         out.append({"seq": e.get("seq"), "ts": e.get("ts"), "from": p.get("from"), "from_name": name(p.get("from")),
-                    "to": p.get("to"), "to_name": name(p.get("to")), "kind": kind, "text": text or "", "verdict": p.get("verdict"),
+                    "from_unit": unit_label(p.get("from")), "to": p.get("to"), "to_name": name(p.get("to")),
+                    "to_unit": unit_label(p.get("to")), "kind": kind, "text": text or "", "verdict": p.get("verdict"),
                     "about": p.get("about"), "refs": p.get("refs") or [], "reply_to": p.get("reply_to"), "id": e.get("id")})
     return out

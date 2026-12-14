@@ -38,6 +38,10 @@ Every message is an `agent_message` event in the hash-chained trace (`services/a
 
 **Cross-check** (`services/peer_review.py`): when the four checks are done, each serious finding (critical or warning, not dismissed, at most 12) goes to the agent that sees the other side of it. "This question is not supported by the teaching" goes to the promised-taught agent, which looks up its own coverage score for that objective; "objective not assessed" goes to the taught-tested agent, which looks for a question about it. If the second agent disagrees, the finding drops one severity level and keeps both views (`finding.detail.peer_review`). Nothing is deleted.
 
+### Agent company view
+
+`GET /runs/{id}/company` (`services/agent_company.py`) presents the agents as the organisation of the project description: Lecturer → Stakeholder Management → Course Director → Division 1 (the four checkers and the file review agent), Division 2 (drafting agent) and the Agent Pool (models, prompt styles, detail levels). Per member it counts, from the run's trace only, tasks received (task assignments, draft requests, revision requests), messages sent and received, findings, drafts, quality checks, model calls, tokens and time, and lists the limit the code enforces for it. It returns a Graphviz org chart; messages in `/runs/{id}/conversation` carry the sender's unit.
+
 ### File review
 
 `POST /courses/{id}/artifacts/{artifact_id}/review` (`services/file_review.py`) checks one file against the course plan, by the file's role: a plan file (objectives present, specific, at the intended Bloom level, taught, assessed), a teaching file (sections without an objective, objectives without practice, taught but not tested, thin slides), an assessment file (questions found, Bloom level, objectives not tested, questions about something never taught). Each point says why, quotes the passages it used, and whether new content would fix it. In live mode a model review adds points; any point citing a passage it was not given is dropped. Results are stored in `file_reviews`; `GET /courses/{id}/file-reviews` returns the latest per file.

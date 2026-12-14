@@ -127,6 +127,18 @@ async def run_conversation(run_id: UUID, user=Depends(get_current_user), db=Depe
             "messages": as_conversation([trace.to_dict(r) for r in rows])}
 
 
+@router.get("/runs/{run_id}/company")
+async def run_company(run_id: UUID, user=Depends(get_current_user), db=Depends(get_db, scope="function")):
+    """Lectio as the agent company of the project description: units, members, limits and what each did in this audit."""
+    from services import agent_company
+    run = await _run_course(db, run_id)
+    await _assert_course_access(run.course_id, user, db)
+    rows = (await db.scalars(select(TraceEvent).where(TraceEvent.chain_key == str(run_id)).order_by(TraceEvent.seq))).all()
+    data = agent_company.company([trace.to_dict(r) for r in rows])
+    return {"run_id": str(run_id), "integrity": await trace.verify_chain(db, str(run_id)), **data,
+            "org_chart_dot": agent_company.org_chart_dot(data)}
+
+
 @router.get("/runs/{run_id}/trace/verify")
 async def verify_run_trace(run_id: UUID, user=Depends(get_current_user), db=Depends(get_db, scope="function")):
     run = await _run_course(db, run_id)
