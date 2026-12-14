@@ -33,7 +33,7 @@ try:
         page.get_by_role('tab',name='Write a new draft',exact=True).click()
         page.get_by_label('What should it be about?',exact=True).fill('Practice binary search complexity')
         page.get_by_role('button',name='Write draft',exact=True).click()
-        page.get_by_text(re.compile("^Saved. Decide on it in 'Waiting for you'")).wait_for(timeout=30000)
+        page.get_by_text(re.compile("^Saved. Decide on")).wait_for(timeout=30000)
         page.screenshot(path=str(root/'data/desktop-drafts.png'),full_page=True)
         page.get_by_role('tab',name=re.compile('^Waiting for you')).click()
         page.get_by_role('button',name='Approve',exact=True).first.click()

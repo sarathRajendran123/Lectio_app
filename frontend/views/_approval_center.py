@@ -25,7 +25,7 @@ def show_approval_center():
     pending = pending or []
     written = st.session_state.pop("drafts_written", None)
     if written:
-        st.success("Saved. Decide on it in 'Waiting for you': " + "; ".join(f"'{t}'" for t in written))
+        _show_side_by_side(written)
     wait, write, apply, history = st.tabs([f"Waiting for you ({len(pending)})", "Write a new draft", "Apply approved drafts", "History"])
     with wait:
         projected = st.session_state.get("show_projection_for")
@@ -88,8 +88,29 @@ def _write_draft(client, course_id):
             st.error(err)
         else:
             # Rerun so the 'Waiting for you' tab and its count include the new draft straight away.
-            st.session_state["drafts_written"] = [item.get("title") or "Draft" for item in result or []]
+            st.session_state["drafts_written"] = list(result or [])
             st.rerun()
+
+
+def _show_side_by_side(items: list):
+    """The variants of one request next to each other, so the lecturer compares before deciding (Stakeholder role)."""
+    if len(items) == 1:
+        st.success(f"Saved. Decide on '{items[0].get('title') or 'the draft'}' in 'Waiting for you'.")
+        return
+    with st.container(border=True):
+        st.markdown(f"**{len(items)} variants to compare.** Each one is also waiting for you as its own card: "
+                    "approve the one you prefer and reject the others; your reasons shape the next drafts.")
+        for col, item in zip(st.columns(len(items)), items):
+            with col:
+                st.markdown("**" + (item.get("title") or "Draft") + "**")
+                st.caption(" · ".join(x for x in (item.get("model_used"), item.get("granularity")) if x))
+                if item.get("rationale"):
+                    st.caption("Why this variant: " + item["rationale"][:400])
+                q = item.get("quality") or {}
+                if q.get("score") is not None:
+                    st.caption(f"Quality check: {q['score']:.0%} ({'passed' if q.get('passed') else 'below the bar'})")
+                st.write(item.get("content") or "")
+                render_citations(item.get("citations", []))
 
 
 def _apply_approved(client, course_id):
