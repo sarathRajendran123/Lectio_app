@@ -28,7 +28,7 @@ Status: Done, In progress, Open. Update this file with every change (see `Rules.
 | Retrieval speed | Each course's passages and vectors read once and reused until the course changes; cosine search with numpy; reranker scores reused (2026-11-16) |
 | Live model | claude-sonnet-5.5 with gpt-6.1-terra as fallback, chosen after a three-model comparison on the real course (2026-11-16) |
 | Model review | Searches every listed objective instead of the first three and names searches that found nothing (2026-12-30) |
-| Search cut-off | An objective whose passages the reranker all dropped is scored on the closest ones and reported as "unclear, please check"; the model review gets them too (2026-12-30; model review not yet checked live) |
+| Search cut-off | An objective whose passages the reranker all dropped is scored on the closest ones and reported as "unclear, please check"; the model review gets them too (2026-12-30; checked live on two small courses, one false alarm is milder but not gone) |
 | Live feedback | Provisional check of text being edited (level, objectives, evidence, uncertainty) in the Approval Center and the workbench; rules only |
 | Creation | Slide-outline drafts; brief, standard and detailed variants (2026-11-14; test mode only) |
 | Lecturer control | Pause, change intent or rules, continue a running audit; pause limit (2026-11-14) |
