@@ -82,6 +82,8 @@ async def start_audit(
         if not last:
             await db.commit()
         await extract_course_model(course_id, db)
+        if not last:
+            await db.commit()       # deriving objectives for a course that states none asks the model as well
         await derive_missing_objectives(course_id, db)
     run_id = await workflow_service.start_run(
         course_id=str(course_id),

@@ -25,12 +25,17 @@ def live(monkeypatch):
 def _exam(client, headers, monkeypatch, text, code, kind="exam"):
     from services import auto_build
     with monkeypatch.context() as m:
-        m.setattr(settings, "runtime_mode", "test")
+        m.setattr(settings, "runtime_mode", "local_test")
         m.setattr(auto_build, "maybe_auto_extract", lambda course_id, db: asyncio.sleep(0))   # built below, not at upload
         course = client.post("/api/v1/courses", headers=headers, json={"code": code, "title": "Saved once"}).json()["id"]
         assert client.post(f"/api/v1/courses/{course}/artifacts", headers=headers, data={"artifact_type": kind},
                            files={"file": (kind + ".txt", text.encode(), "text/plain")}).status_code == 201
     return course
+
+
+def _one_topic(chunks):
+    """Stand-in for the topic clusters, which need the embedding model in live mode."""
+    return [{"label": "Heaps", "chunk_ids": [str(c.id) for c in chunks]}]
 
 
 async def _titles(course):
@@ -177,6 +182,7 @@ def test_two_audit_starts_at_the_same_moment_derive_the_objectives_once(client, 
     from services import auto_derive
     course = uuid.UUID(_exam(client, headers, monkeypatch, text, code, "slides"))
     calls = []
+    monkeypatch.setattr(auto_derive, "cluster", _one_topic)
     monkeypatch.setattr(auto_derive, "_llm_texts", lambda *args: calls.append(1) or time.sleep(.5) or {})
 
     async def one():
@@ -191,3 +197,26 @@ def test_two_audit_starts_at_the_same_moment_derive_the_objectives_once(client, 
             return derived, (await db.scalars(select(LearningObjective.code).join(Module).where(Module.course_id == course))).all()
     derived, codes = asyncio.run(both())
     assert len(calls) == 2 and sorted(derived)[0] == 0 and max(derived) == len(codes) == len(set(codes)) > 0
+
+
+@pytest.mark.parametrize("text,code", [("Heaps keep the largest key at the root. Sorting networks compare fixed pairs.\n", "DERIVE-LOCK-EN"),
+                                       ("Ein Heap hält den größten Schlüssel an der Wurzel. Sortiernetze vergleichen feste Paare.\n", "DERIVE-LOCK-DE")])
+def test_the_audit_start_does_not_hold_the_write_lock_while_objectives_are_derived(client, headers, monkeypatch, live, text, code):
+    """A course that states no objectives: the second model call of an audit start, after the structure build."""
+    from api.v1.routes import workflow_routes
+    from services import auto_derive, trace
+    course = _exam(client, headers, monkeypatch, text, code, "slides")
+    seen = []
+
+    def model(*args):
+        started = time.monotonic()
+        seen.append((trace.emit("unit_test", {"during": "derivation"}, run_id=f"lock-{uuid.uuid4()}"), time.monotonic() - started))
+        return {}
+    monkeypatch.setattr(auto_derive, "cluster", _one_topic)
+    monkeypatch.setattr(auto_derive, "_llm_texts", model)
+
+    async def run(**kwargs):
+        return str(uuid.uuid4())
+    monkeypatch.setattr(workflow_routes.workflow_service, "start_run", run)
+    assert client.post(f"/api/v1/courses/{course}/run-audit", headers=headers).status_code == 202
+    assert len(seen) == 1 and seen[0][0] is not None and seen[0][1] < 2, seen
