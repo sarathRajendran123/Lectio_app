@@ -447,3 +447,7 @@ Changed tests:
 ## Update 2026-12-12 (both redesigns merged)
 
 `LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`: **460 passed, 6 skipped** in 192 s (Linux, Python 3.13, SQLite, test mode). Changed: `tests/test_redesign_pages.py` reads the objectives table from `views/_course_structure.py` (the Results page was not kept). The two login tests that failed on `testing` alone (`test_user_accounts.py`, order-dependent login throttle) pass with the conftest fix of 2026-11-20.
+
+## Update 2026-12-30 (model review searches every objective)
+
+`LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`, run as three parallel parts: **477 passed, 6 skipped** (Linux, Python 3.13, SQLite, test mode). New: `tests/test_live_review_objective_coverage.py` (8 cases); 7 of them fail without the fix. The model is a stand-in in these tests.
