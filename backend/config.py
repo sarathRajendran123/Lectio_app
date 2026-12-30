@@ -73,6 +73,7 @@ class Settings(BaseSettings):
     quality_max_retries: int = 1       # extra generation attempts per weak draft (each costs a model call)
     bloom_llm_fallback: bool = True     # live mode: ask the model for items the verb rules cannot classify (one call per extraction)
     bloom_llm_max_items: int = 40
+    bloom_llm_min_tokens: int = 400     # reply limit for few items; with 100 for one item the answer was cut off and asked again
     # Planned vs delivered (transcript against slides). See services/delivery_check.py.
     delivery_point_term_coverage: float = 0.4    # share of a planned point's content words a transcript segment must contain
     delivery_point_similarity: float = 0.55      # or: semantic similarity (neural backend only)

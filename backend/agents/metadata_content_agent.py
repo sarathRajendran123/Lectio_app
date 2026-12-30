@@ -116,6 +116,7 @@ class MetadataContentAlignmentAgent(BaseAgent):
                 "evidence_chunk_ids": getattr(self,"last_evidence",[]),
                 "search_translation": translated,
                 "translation_status": translation_status,
+                "unclear": self.unclear,
                 "status":  "needs_review" if translation_status == 'failed' or self.unclear or (lexical_live and score < WARNING_THRESHOLD) else "pass" if score >= PASS_THRESHOLD else
                            "warning" if score >= WARNING_THRESHOLD else "fail",
             })

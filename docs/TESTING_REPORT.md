@@ -455,3 +455,7 @@ Changed tests:
 ## Update 2026-12-30 (objectives without a clear match)
 
 `LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`, run as three parallel parts: **487 passed, 6 skipped** (Linux, Python 3.13, SQLite, test mode). New: `tests/test_search_cutoff.py` (7 cases, real search service and reranker class with stand-ins for the two models) and three cases in `tests/test_live_review_objective_coverage.py`.
+
+## Update 2026-12-30 (parallel course builds)
+
+`LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`, run as three parallel parts: **496 passed, 6 skipped** (Linux, Python 3.13, SQLite, test mode). New: `tests/test_parallel_course_build.py` (6 cases), two cases in `tests/test_agent_communication.py`, one in `tests/test_bloom.py`. These three files also pass on PostgreSQL (52 passed).

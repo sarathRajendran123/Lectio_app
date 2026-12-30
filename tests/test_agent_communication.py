@@ -107,3 +107,23 @@ def test_the_cross_check_never_lowers_a_dismissed_finding_and_answers_every_ques
     assert assessed.gaps[0].severity == 'warning' and 'peer_review' not in assessed.gaps[0].detail   # the lecturer's dismissal stands
     kinds = [a[2] for a, _ in sent]
     assert kinds.count('question') == kinds.count('answer') == 1
+
+
+def _taught_by(*scores):
+    from services.peer_review import _objective_taught
+    results = {'metadata_content': SimpleNamespace(findings={'clo_scores': list(scores)})}
+    return _objective_taught(results, [{'code': c['code'], 'text': c['code']} for c in scores], 'subject')
+
+
+def test_closest_passages_of_an_unclear_objective_are_no_evidence_against_a_finding():
+    unclear = {'code': 'LO5', 'score': .78, 'unclear': True, 'status': 'needs_review', 'evidence_chunk_ids': ['near']}
+    assert _taught_by(unclear)[0] == 'agrees' and _taught_by(unclear)[2] == []
+    clear = {'code': 'LO4', 'score': .76, 'unclear': False, 'status': 'pass', 'evidence_chunk_ids': ['real']}
+    assert _taught_by(unclear, clear)[0] == 'disagrees' and _taught_by(unclear, clear)[2] == ['real']
+
+
+def test_a_competence_objective_without_a_score_does_not_stop_the_cross_check():
+    ethics = {'code': 'LO6', 'score': None, 'status': 'not_assessable', 'evidence_chunk_ids': []}
+    weak = {'code': 'LO7', 'score': .3, 'status': 'fail', 'evidence_chunk_ids': []}
+    assert _taught_by(ethics)[0] == 'agrees'
+    assert _taught_by(ethics, weak)[0] == _taught_by(weak, ethics)[0] == 'agrees'

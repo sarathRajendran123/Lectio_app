@@ -201,3 +201,22 @@ def test_the_model_is_asked_before_the_extraction_writes_anything(client, header
     assert result["bloom_classified_by_model"] == 1 and result["objectives_added"] == 2
     levels = {o["text"]: o["bloom_level"] for m in client.get(f"/api/v1/courses/{course}/structure", headers=headers).json()["modules"] for o in m["objectives"]}
     assert levels["Students will be able to sketch the heap property of binary heaps."] == "apply"
+
+
+def test_a_single_question_leaves_room_for_the_whole_answer(monkeypatch):
+    """Seen live: with 100 tokens for one item the reply was cut off, and the fallback model was asked as well."""
+    import knowledge.bloom_classifier as bloom
+    import llm.openrouter as openrouter
+    limits = []
+
+    class Chat:
+        def __init__(self, max_tokens, **kwargs):
+            limits.append(max_tokens)
+
+        def invoke(self, messages):
+            return type("Reply", (), {"content": '{"items": [{"n": 1, "level": "apply", "verb": "sketch"}]}'})
+
+    monkeypatch.setattr(openrouter, "OpenRouterChat", Chat)
+    assert bloom.classify_many_with_llm(["Sketch the heap."]) == {0: ("apply", "sketch")}
+    bloom.classify_many_with_llm(["Sketch the heap."] * 40)
+    assert limits == [settings.bloom_llm_min_tokens, 1500] and limits[0] >= 400
