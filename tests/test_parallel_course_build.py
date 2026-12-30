@@ -40,16 +40,16 @@ def course_with(client, headers, monkeypatch, files):
     return uuid.UUID(course), calls
 
 
-def twice(build):
-    async def one(delay):
-        await asyncio.sleep(delay)
+def twice(build, delay=.1):
+    async def one(wait):
+        await asyncio.sleep(wait)
         async with AsyncSessionLocal() as db:
             result = await build(db)
             await db.commit()
             return result
 
     async def both():
-        return await asyncio.gather(one(0), one(.1))
+        return await asyncio.gather(one(0), one(delay))
     return asyncio.run(both())
 
 
@@ -84,6 +84,58 @@ def test_an_exam_uploaded_before_the_syllabus_is_saved_once(exam, client, header
     twice(lambda db: course_model.extract_course_model(course, db))
     titles, questions, *_ = stored(course)
     assert titles and len(titles) == len(set(titles)) and len(questions) == len(set(questions))
+
+
+def test_two_extractions_at_the_same_moment_save_an_exam_once(client, headers, monkeypatch):
+    """An audit start takes no in-process lock, so both can come back from the model call together."""
+    course, calls = course_with(client, headers, monkeypatch, [("exam", EN[1])])
+    twice(lambda db: course_model.extract_course_model(course, db), delay=0)
+    titles, questions, *_ = stored(course)
+    assert len(calls) == 2 and titles and len(titles) == len(set(titles)) and len(questions) == len(set(questions))
+
+
+@pytest.mark.parametrize("exam", [EN[1], DE[1]])
+def test_questions_saved_twice_by_an_older_version_are_cleaned_up(exam, client, headers, monkeypatch):
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    from sqlalchemy.orm import selectinload
+    from db.models.source_link import AssessmentSource
+    course, _ = course_with(client, headers, monkeypatch, [("exam", exam)])
+
+    async def run(step):
+        async with AsyncSessionLocal() as db:
+            result = await step(db)
+            await db.commit()
+            return result
+
+    async def copy_all(db):
+        rows = (await db.execute(select(Assessment, AssessmentSource).join(AssessmentSource, AssessmentSource.assessment_id == Assessment.id)
+                                 .where(Assessment.course_id == course).options(selectinload(Assessment.questions)))).all()
+        for n, (a, source) in enumerate(rows):
+            copy = Assessment(id=uuid.uuid4(), course_id=course, title=a.title, type=a.type, description=a.description,
+                              created_at=datetime(2030, 1, 1, tzinfo=timezone.utc), weight_percent=Decimal(20) if n else None)
+            db.add(copy)
+            await db.flush()
+            db.add_all([AssessmentQuestion(assessment_id=copy.id, text=q.text, bloom_level="apply") for q in a.questions])
+            db.add(AssessmentSource(assessment_id=copy.id, artifact_id=source.artifact_id, chunk_id=source.chunk_id))
+        db.add(Assessment(course_id=course, title=rows[0][0].title, type="exam", description="Written by the lecturer"))
+        return [a.id for a, _ in rows]
+
+    asyncio.run(run(lambda db: course_model.extract_course_model(course, db)))
+    before = stored(course)
+    originals = asyncio.run(run(copy_all))
+    assert len(stored(course)[1]) == 2 * len(before[1])
+    result = asyncio.run(run(lambda db: course_model.extract_course_model(course, db)))
+    assert result["duplicate_assessments_removed"] == len(originals) and result["assessments_added"] == 0
+    assert sorted(stored(course)[1]) == sorted(before[1])
+
+    async def left(db):
+        return (await db.scalars(select(Assessment).where(Assessment.course_id == course).options(selectinload(Assessment.questions)))).all()
+    kept = asyncio.run(run(left))
+    assert any(a.description == "Written by the lecturer" for a in kept)                     # no source passage: never touched
+    assert len(kept) == len(originals) + 1 and sum(a.weight_percent is not None for a in kept) == len(originals) - 1   # a weight the lecturer set stays
+    assert all(q.bloom_level for a in kept for q in a.questions)                             # the copy with more levels stays
+    assert asyncio.run(run(lambda db: course_model.extract_course_model(course, db)))["duplicate_assessments_removed"] == 0
 
 
 def test_the_build_after_an_upload_waits_for_the_one_before_and_does_not_ask_the_model_again(client, headers, monkeypatch):

@@ -9,7 +9,8 @@ from delivery content is proposed for approval instead (see services/auto_build.
 """
 import re
 from uuid import UUID, uuid5, NAMESPACE_URL
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.orm import selectinload
 from db.models.artifact import CourseArtifact, Chunk
 from db.models.course import Course, Module, Week, Topic, LearningObjective, Assessment, AssessmentQuestion
 from db.models.source_link import AssessmentSource
@@ -47,6 +48,28 @@ async def _known(course_id, db):
     return (list((await db.scalars(select(Module).where(Module.course_id == course_id))).all()),
             set((await db.scalars(select(LearningObjective.text).join(Module).where(Module.course_id == course_id))).all()),
             set((await db.scalars(select(Assessment.title).where(Assessment.course_id == course_id))).all()))
+
+
+async def _drop_copies(course_id, db) -> int:
+    """Remove the second set of exam questions that two overlapping extractions saved before 2026-12-30. Only exact copies go:
+    same source passage, title, text and questions, and nothing the lecturer added. The copy with the most Bloom levels stays."""
+    rows = (await db.execute(select(Assessment, AssessmentSource.chunk_id).join(AssessmentSource, AssessmentSource.assessment_id == Assessment.id)
+        .where(Assessment.course_id == course_id).options(selectinload(Assessment.questions), selectinload(Assessment.rubrics))
+        .order_by(Assessment.created_at, Assessment.id))).all()
+    groups = {}
+    for a, chunk_id in rows:
+        groups.setdefault((chunk_id, a.title, a.description, tuple(sorted(q.text for q in a.questions))), []).append(a)
+
+    def added(a):
+        return bool(a.rubrics or any(v is not None for v in (a.weight_percent, a.total_marks, a.week_due, a.submission_format))
+                    or any(q.marks is not None or q.topic_id for q in a.questions))
+    copies = []
+    for group in groups.values():
+        keep = max(group, key=lambda a: (added(a), sum(q.bloom_level is not None for q in a.questions)))
+        copies += [a.id for a in group if a is not keep and not added(a)]
+    if copies:
+        await db.execute(delete(Assessment).where(Assessment.id.in_(copies)))
+    return len(copies)
 
 
 async def extract_course_model(course_id, db):
@@ -90,6 +113,7 @@ async def extract_course_model(course_id, db):
     # may have written meanwhile; two of them once saved every exam question twice. Take the write lock on the course, read
     # again and add only what is still missing. The update changes nothing; it locks on SQLite and on PostgreSQL alike.
     await db.execute(update(Course).where(Course.id == course_id).values(updated_at=Course.updated_at))
+    copies_removed = await _drop_copies(course_id, db)
     modules, existing, existing_assessments = await _known(course_id, db)
     module = next((m for m in modules if m.title == 'Extracted source objectives'),None)
 
@@ -143,11 +167,11 @@ async def extract_course_model(course_id, db):
                 db.add(Topic(week_id=week.id, title=schedule[number], sequence_order=1))
                 weeks_added += 1; topics_added += 1
 
-    if count or assessment_count or weeks_added:
+    if count or assessment_count or weeks_added or copies_removed:
         from services.model_version import touch_course
         await touch_course(course_id,db)
     await db.flush()
-    return {'objectives_added':count,'assessments_added':assessment_count,
+    return {'objectives_added':count,'assessments_added':assessment_count,'duplicate_assessments_removed':copies_removed,
             'weeks_added':weeks_added,'topics_added':topics_added,'review_required':True,
             'bloom_unclassified_by_rules':len(pending),'bloom_classified_by_model':len(model_levels),
             'method':'deterministic source extraction; Bloom levels come from verb rules'+(' and, where those found none, a model' if model_levels else '')+'; review them'}
