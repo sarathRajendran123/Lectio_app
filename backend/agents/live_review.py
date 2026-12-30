@@ -4,6 +4,7 @@ from pydantic import BaseModel,Field,ValidationError,field_validator
 from agents.graph.state import AlignmentGap
 from rag.local_service import LocalRAGService
 from agents.base_agent import BaseAgent
+from agents.evidence_selection import useful_evidence
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -47,7 +48,8 @@ DIMENSIONS={
 
 def _review_passages(agent,course_id,groups,queries,limit):
     """Passages for one review, shared fairly: the best passage of every query in every document group comes first, then
-    the second best, and so on up to `limit`. A search without a clear match contributes its closest passages. Returns
+    the second best, and so on up to `limit`. A search without a clear match contributes its closest passages,
+    all three before any second best: which of them covers the objective is for the model to judge. Returns
     (passages, searches that found nothing, searches without a clear match, searches whose passages did not fit); a search
     is named "query (searched in: document types)", because an objective is always found in the syllabus that states it
     and can still be unfound in the slides."""
@@ -55,12 +57,16 @@ def _review_passages(agent,course_id,groups,queries,limit):
     unclear=[]
     for i,(name,chunks) in enumerate(ranked):
         if chunks:continue
-        chunks=agent._closest(queries[i//len(groups)],course_id,3,{'artifact_type':{'$in':groups[i%len(groups)]}})
+        query=queries[i//len(groups)]
+        found=agent._closest(query,course_id,10,{'artifact_type':{'$in':groups[i%len(groups)]}})
+        # As in the objective check, one passage per page first: neighbours on one page say much the same.
+        picked=useful_evidence(found,3,preserve_order=True,objective_text=query)
+        chunks=(picked+[c for c in found if c not in picked])[:3]
         if chunks:ranked[i]=(name,chunks);unclear.append(name)
     context={}
-    for rank in range(3):
-        for _,chunks in ranked:
-            if rank<len(chunks) and len(context)<limit:context.setdefault(chunks[rank].chunk_id,chunks[rank])
+    for rank,only_unclear in ((0,False),(1,True),(2,True),(1,False),(2,False)):
+        for name,chunks in ranked:
+            if (name in unclear or not only_unclear) and rank<len(chunks) and len(context)<limit:context.setdefault(chunks[rank].chunk_id,chunks[rank])
     left_out=[name for name,chunks in ranked if chunks and not any(c.chunk_id in context for c in chunks)]
     return list(context.values()),[name for name,chunks in ranked if not chunks],[name for name in unclear if name not in left_out],left_out
 

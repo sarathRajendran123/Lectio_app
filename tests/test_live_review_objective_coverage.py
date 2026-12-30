@@ -10,6 +10,8 @@ from rag.chunking.chunk_models import RetrievedChunk
 class Agent:
     """Search stand-in: each objective has its own three passages per document group, except the (objective, group) pairs in `missing`."""
 
+    pages = [5] * 10
+
     def __init__(self, missing=(), closest=()):
         self.missing, self.closest, self.human = missing, closest, None
 
@@ -22,8 +24,8 @@ class Agent:
 
     def _closest(self, query, course_id, top_k, where):
         kind = where['artifact_type']['$in'][0]
-        return [RetrievedChunk(f'closest-{query}-{kind}', 'Weights change during training.', .55, 'artifact', kind, course_id, 5, None, None, None)
-                ] if (query, kind) in self.closest else []
+        return [RetrievedChunk(f'closest-{query}-{kind}-{n}', f'Weights change during training, part {n}.', .55, 'artifact', kind, course_id, self.pages[n], None, None, None)
+                for n in range(top_k)] if (query, kind) in self.closest else []
 
     def _parse_json(self, raw):
         return json.loads(raw)
@@ -77,9 +79,26 @@ def test_an_objective_without_a_clear_match_gets_its_closest_passages_and_is_nam
     unmatched = (('LZ2: neuronale Netze', 'slides'),)
     agent = Agent(missing=unmatched, closest=unmatched)
     _, sources, _ = _compute(agent, state(['LZ1: Suche', 'LZ2: neuronale Netze']), 'metadata_content')
-    assert 'closest-LZ2: neuronale Netze-slides' in sources and 'found no passage' not in agent.human
+    assert 'closest-LZ2: neuronale Netze-slides-0' in sources and 'found no passage' not in agent.human
     note = agent.human.split('no clear match')[1]
     assert 'LZ2: neuronale Netze (searched in: slides' in note and 'searched in: syllabus' not in note and 'LZ1' not in note
+
+
+def test_all_closest_passages_of_an_unclear_objective_come_before_second_best_ones(monkeypatch):
+    monkeypatch.setattr(settings, 'live_review_max_passages', 8)
+    unmatched = (('LO3: neural networks', 'slides'),)
+    _, sources, _ = _compute(Agent(missing=unmatched, closest=unmatched), state(['LO1: search', 'LO2: trees', 'LO3: neural networks']), 'metadata_content')
+    assert {f'closest-LO3: neural networks-slides-{n}' for n in range(3)} <= set(sources)
+    assert all(f'{o}-{kind}-0' in sources for o in ('LO1: search', 'LO2: trees') for kind in ('syllabus', 'slides'))
+    assert 'LO1: search-slides-1' not in sources
+
+
+def test_closest_passages_come_from_different_pages_first():
+    unmatched = (('LZ5: neuronale Netze', 'slides'),)
+    agent = Agent(missing=unmatched, closest=unmatched)
+    agent.pages = [1, 1, 1, 1, 5, 1, 1, 7, 1, 1]
+    _, sources, _ = _compute(agent, state(['LZ5: neuronale Netze']), 'metadata_content')
+    assert {k for k in sources if k.startswith('closest')} == {f'closest-LZ5: neuronale Netze-slides-{n}' for n in (0, 4, 7)}
 
 
 def test_a_course_without_objectives_is_still_searched_by_its_title():

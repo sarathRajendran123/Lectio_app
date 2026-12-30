@@ -451,3 +451,7 @@ Changed tests:
 ## Update 2026-12-30 (model review searches every objective)
 
 `LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`, run as three parallel parts: **477 passed, 6 skipped** (Linux, Python 3.13, SQLite, test mode). New: `tests/test_live_review_objective_coverage.py` (8 cases); 7 of them fail without the fix. The model is a stand-in in these tests.
+
+## Update 2026-12-30 (objectives without a clear match)
+
+`LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`, run as three parallel parts: **487 passed, 6 skipped** (Linux, Python 3.13, SQLite, test mode). New: `tests/test_search_cutoff.py` (7 cases, real search service and reranker class with stand-ins for the two models) and three cases in `tests/test_live_review_objective_coverage.py`.
