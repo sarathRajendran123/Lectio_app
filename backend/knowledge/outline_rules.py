@@ -33,6 +33,7 @@ _MODAL = re.compile(rf"(?i)\b{_SUBJECT}\s+(?:will|should|shall)\s+(?:also\s+)?(?
 _MODAL_DE = re.compile(rf"(?i)\b{_SUBJECT}\s+(?:sollen|werden)\b")
 _CODE_ANYWHERE = re.compile(r"(?i)\b(?:CLO|ILO|PLO|MLO|LO)\s*\d")
 _CODE_START = re.compile(r"(?i)^\W*(?:LZ|LE)\s*[-.]?\s*\d+\s*[:.)-]")
+_CODE_END = re.compile(r"(?i)\b(?:CLO|ILO|PLO|MLO|LO|LZ|LE)\s*[-.]?\s*\d+(?:\.\d+)?\s*[:.)-]\s*(?:(?:die|the)\s*)?$")
 _NEGATED = re.compile(r"(?i)\b(?:not|cannot|unable|nicht|kein\w*)\b[^.\n]{0,25}\b(?:able|in\s+der\s+lage|können)\b")
 _ORGANISATION = re.compile(
     r"(?i)\b(?:attend\w*|register\w*|registration|enrol\w*|grades?|laptop|deadline|submit\w*|office\s+hours|lab\s+groups?|"
@@ -154,6 +155,8 @@ def prose_outcomes(text: str) -> list:
         before = sentence[:subject.start()]
         if before.strip() and not _COMPETENCE.search(before):
             continue                                          # the students are not the subject of this sentence
+        if _CODE_END.search(before):
+            continue                                          # "LZ1: Die Studierenden ...": the line rules read it with its code
         candidate = sentence[subject.start():].strip().rstrip(",;")
         if candidate.endswith(":"):
             continue                                          # "Students will be able to:" opens a list

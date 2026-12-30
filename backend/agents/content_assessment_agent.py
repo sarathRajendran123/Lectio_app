@@ -19,6 +19,7 @@ from agents.graph.state import (
     AlignmentGap, AlignmentResult, LectioWorkflowState, Node,
 )
 from knowledge.bloom_classifier import classify_text, compare_levels, level_to_int
+from services.type_check import _POINTS
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +121,7 @@ class ContentAssessmentAlignmentAgent(BaseAgent):
         questions = [q["text"] for q in assessment.get("questions", []) if (q.get("text") or "").strip()][:15]
         units = list(enumerate(questions, start=1)) if len(questions) > 1 else [(None, " ".join(questions) or assessment.get("description") or title)]
         where = {"artifact_type": {"$in": ["slides", "transcript", "reading", "other"]}}
-        found = [(number, text, self._retrieve(text, course_id, top_k=8, where=where)) for number, text in units]
+        found = [(number, text, self._retrieve(_POINTS.sub("", text), course_id, top_k=8, where=where)) for number, text in units]
 
         if not any(chunks for _, _, chunks in found):
             gap = AlignmentGap(
@@ -141,7 +142,7 @@ class ContentAssessmentAlignmentAgent(BaseAgent):
         scores = []
         for number, text, chunks in found:
             label = f"Assessment {title!r}" + (f", question {number}," if number else "")
-            quoted = f' Question: "{text[:120]}"' if number else ""
+            quoted = f' Question: "{text[:120]}"' if questions else ""
             best_score = max((c.score for c in chunks), default=0.0)
             scores.append(best_score)
 
@@ -150,7 +151,7 @@ class ContentAssessmentAlignmentAgent(BaseAgent):
                     f"{label} has weak support in the supplied teaching materials. Confirm missing documents and independent-study expectations before changing it.{quoted}",
                     "assessment",assessment.get("id"),round(best_score,4),
                     "Review the cited materials and the intended assessment scope.",[c.chunk_id for c in chunks[:3]],
-                    detail={"question":text[:400]} if number else {}))
+                    detail={"question":text[:400]} if questions else {}))
 
             # Bloom level check. Lecture prose rarely uses the verbs of the level it prepares for, so a question whose
             # level a stated objective on the same subject asks for is not reported.

@@ -40,6 +40,7 @@ ASSESSMENT_TYPES = ('assignment', 'exam', 'assessment')
 SCHEDULE_MODULE_TITLE = 'Course schedule (from syllabus)'
 
 # The line rules live in knowledge/outline_rules.py (no database needed, measured in datasets/extraction).
+from services.type_check import _POINTS  # noqa: E402
 from knowledge.outline_rules import _WEEK_LINE, is_fragment_of, is_stated_outcome, outcome_lines, prose_outcomes, schedule_entries, table_schedule  # noqa: E402,F401
 
 
@@ -72,6 +73,26 @@ async def _drop_copies(course_id, db) -> int:
     return len(copies)
 
 
+_TASK_MARK = re.compile(r'(?m)(?:^|\n)(?:(?:Question|Task|Exercise|Aufgabe|Frage|Übung)\s+\d+[:.)]?|Q\d+[:.)]|\d+[.)])\s+')
+
+
+def _exam_questions(rows) -> dict:
+    """{passage id: its questions} for exams and assignments. Text before the first numbered task (title, time allowed) is no
+    question, unless it asks something or gives points; a document without numbered tasks is read as before."""
+    texts = {}
+    for chunk, artifact in rows:
+        if artifact.artifact_type in ASSESSMENT_TYPES: texts.setdefault(artifact.id, []).append((chunk.id, chunk.text or ''))
+    questions = {}
+    for passages in texts.values():
+        front = any(_TASK_MARK.search(text) for _, text in passages)
+        for chunk_id, text in passages:
+            parts, mark = _TASK_MARK.split(text), _TASK_MARK.search(text)
+            if front and '?' not in parts[0] and not _POINTS.search(parts[0]): parts = parts[1:]
+            front = front and not mark
+            questions[chunk_id] = [t.strip() for t in parts if t.strip()][:50]
+    return questions
+
+
 async def extract_course_model(course_id, db):
     from db.chunk_visibility import current_chunk
     rows = (await db.execute(select(Chunk, CourseArtifact).join(CourseArtifact,Chunk.artifact_id == CourseArtifact.id)
@@ -86,6 +107,7 @@ async def extract_course_model(course_id, db):
     prose={aid:prose_outcomes('\n'.join(texts)) for aid,(artifact,texts) in documents.items()}
     first_chunk={}
     for chunk, artifact in rows:first_chunk.setdefault(artifact.id,chunk.id)
+    exam_questions=_exam_questions(rows)
     # Plan everything first (reads only), ask the model once, then write.
     planned=[];pending={};seen=set(existing);seen_titles=set(existing_assessments)
     for chunk, artifact in rows:
@@ -100,10 +122,11 @@ async def extract_course_model(course_id, db):
                 seen.add(line);planned.append(('objective',chunk,artifact,line))
                 if classify_text(line)[0] is None:pending[line]=None
         else:
+            questions=exam_questions[chunk.id]
+            if not questions: continue
             title=f'{artifact.original_filename or artifact.filename} · source {str(chunk.id)[:8]}'
             if title in seen_titles: continue
             seen_titles.add(title)
-            questions=[t.strip() for t in re.split(r'(?m)(?:^|\n)(?:(?:Question|Task|Exercise|Aufgabe|Frage|Übung)\s+\d+[:.)]?|Q\d+[:.)]|\d+[.)])\s+',chunk.text) if t.strip()][:50]
             planned.append(('assessment',chunk,artifact,(title,questions)))
             for question in questions:
                 if classify_text(question)[0] is None:pending[question]=None

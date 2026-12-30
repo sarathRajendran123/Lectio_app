@@ -463,3 +463,9 @@ Changed tests:
 ## Update 2026-12-30 (audit start without a long lock)
 
 Full suite in four parallel parts on Windows, Python 3.13, SQLite, test mode, with the real-model tests: **513 passed, 2 skipped**. New: `tests/test_exam_questions_saved_once.py` (8 cases). The whole-app test and the clean-up on database copies are described in `DEVELOPMENT_PROGRESS.md`.
+
+## Update 2026-12-30 (complete check of the test version, slide and exam layout)
+
+`LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`, run as four parallel parts: **517 passed, 6 skipped** (Linux, Python 3.13, SQLite, test mode). New: `tests/test_slide_and_exam_layout.py` (18 cases). The same suite on PostgreSQL: **519 passed, 4 skipped** (the four need the language models).
+
+Also run, all without errors, on the version before the layout fixes (01c24e0): `check_local_integration.py` (all pages), `check_browser.py` (desktop and phone), `run_defect_suite.py` (28 broken files, 13 of 13 planted defects; repeated after the fixes with the same findings), `run_dataset.py` for both sample courses, `load_test.py` (10 users, 15 s: 816 requests, none failed, p95 306 ms), `evaluate_bloom.py`, `evaluate_extraction.py`. The three AI-written courses went from upload to report on SQLite and on PostgreSQL, with all files uploaded at once and one after another: identical findings, no duplicate questions, a second audit repeats the first, and deleting and re-uploading the exam gives the same result.

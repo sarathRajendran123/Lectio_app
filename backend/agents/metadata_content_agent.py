@@ -30,8 +30,10 @@ from knowledge.bloom_classifier import classify_text
 
 logger = logging.getLogger(__name__)
 
-_COMPETENCE = re.compile(r"(?i)\b(?:pr(?:ä|ae)sentier\w*|present(?:s|ing|ation)?\b|diskussion\w*|diskutier\w*|discuss\w*|"
+_COMPETENCE = re.compile(r"(?i)\b(?:pr(?:ä|ae)sentier\w*|present(?:s|ing|ation)?\b|diskussion\w*|discussions?\b|"
+    r"(?:discuss|diskutier)\w*\W+(?:\w+\W+){0,3}(?:results?|projects?|ergebnisse|projekte?)\b|(?:ergebnisse|projekte?)\b[^.;]{0,30}\bdiskutier\w*|"
     r"teams?\b|teamarbeit|gruppenarbeit|group\s+work|kommunizier\w*|communicat\w*)")
+# "Discuss" alone is a verb of understanding ("discuss the ethical risks"): it counts here only for one's own results or project.
 # A competence verb next to subject matter ("present the transformer architecture") is still content.
 _CONTENT_HINT = re.compile(r"(?i)\b(?:architektur\w*|architecture\w*|algorithm\w*)\b")
 

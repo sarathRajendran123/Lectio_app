@@ -1,7 +1,8 @@
 """Planned vs delivered: compare what the lecture transcript says with the prepared slides and notes.
 
 Method, kept explainable on purpose:
-  1. Each planned section (a slide or a paragraph of notes) is split into its points (sentences).
+  1. Each planned section (a slide or a paragraph of notes) is split into its points (bullets and sentences).
+     Headers, footers and agenda slides are left out.
   2. The transcript is split into teaching segments (a new segment starts at a transition such as
      "next" / "finally" / "als Nächstes", or when a sentence shares no content word with the running segment).
   3. A planned point counts as addressed when some transcript segment contains enough of its content
@@ -30,6 +31,10 @@ _TRANSITION = re.compile(r"^\W*(next|now|finally|then|moving on|let us turn|let'
 _EXAMPLE = re.compile(r"\b(for example|for instance|as an example|imagine|think of|let me give|anecdote|by the way|"
                       r"zum beispiel|beispielsweise|stellen sie sich|stell dir|übrigens|nebenbei)\b", re.I)
 
+_BULLET = re.compile(r"^\s*[-*•▪◦‣]\s+")
+_AGENDA = re.compile(r"(?i)^\W*(?:(?:today'?s\s+)?agenda|outline|table\s+of\s+contents|contents|gliederung|inhalt|inhaltsverzeichnis|inhaltsübersicht|"
+                     r"tagesordnung)(?:\s+(?:for\s+)?(?:today|heute))?\W*$")
+
 
 def stems(text: str) -> set:
     """Content words cut to six letters, so 'collision', 'collisions' and 'collide'-like forms mostly meet."""
@@ -46,17 +51,44 @@ def _ref(chunk, **extra) -> dict:
             "timestamp": meta.get("timestamp"), **extra}
 
 
-def planned_sections(chunks: list) -> list:
-    """One section per slide chunk or paragraph: a title and the points it makes."""
-    sections = []
+def _line_key(line: str) -> str:
+    return " ".join(re.sub(r"\d+", " ", line).casefold().split())
+
+
+def _running_lines(chunks: list) -> set:
+    """(document, line) of headers and footers: the same line, page numbers aside, on most pages of one document."""
+    pages, seen = {}, {}
     for chunk in chunks:
-        for part in [p for p in re.split(r"\n\s*\n", chunk.text or "") if p.strip()]:
-            parts = sentences(part)
-            if not parts:
+        document, page = getattr(chunk, "artifact_id", None), chunk.slide_number or chunk.page_number
+        if page is None:
+            continue
+        pages.setdefault(document, set()).add(page)
+        for line in (chunk.text or "").split("\n"):
+            if _line_key(line):
+                seen.setdefault((document, _line_key(line)), set()).add(page)
+    return {key for key, on in seen.items() if len(on) >= max(3, settings.delivery_running_line_share * len(pages[key[0]]))}
+
+
+def _units(part: str, slide: bool) -> list:
+    """Sentences of one section. A bullet, or a line of a PowerPoint slide, ends the text before it; PDF lines may be wrapped."""
+    return [s for unit in re.split(r"\n\s*" if slide else r"\n(?=\s*[-*•▪◦‣]\s)", part) for s in sentences(_BULLET.sub("", unit))]
+
+
+def planned_sections(chunks: list) -> list:
+    """One section per slide chunk or paragraph: a title and the points it makes. Headers, footers and agenda slides are no
+    teaching content: an agenda only repeats the titles of the slides that follow."""
+    sections, running = [], _running_lines(chunks)
+    for chunk in chunks:
+        text = "\n".join(l for l in (chunk.text or "").split("\n") if (getattr(chunk, "artifact_id", None), _line_key(l)) not in running)
+        for part in [p for p in re.split(r"\n\s*\n", text) if p.strip()]:
+            parts = _units(part, bool(chunk.slide_number))
+            if not parts or _AGENDA.match(parts[0]):
                 continue
-            heading = len(parts) > 1 and len(parts[0].split()) <= 6
+            heading = len(parts) > 1 and (len(parts[0].split()) <= 6 or parts[0] == chunk.section_title)
             title = (parts[0].rstrip(".:") if heading else (chunk.section_title or " ".join(parts[0].split()[:8])))
             points = [p for p in (parts[1:] if heading else parts) if len(stems(p)) >= 2]
+            if not points and len(stems(" ".join(parts))) >= 2:
+                points = [" ".join(parts)]                      # only one-word bullets: read together, as one point
             if points:
                 sections.append({"title": title, "points": points, "text": " ".join(parts), "chunk": chunk})
     return sections

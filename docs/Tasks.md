@@ -31,6 +31,7 @@ Status: Done, In progress, Open. Update this file with every change (see `Rules.
 | Search cut-off | An objective whose passages the reranker all dropped is scored on the closest ones and reported as "unclear, please check"; the model review gets them too (2026-12-30; checked live on two small courses, one false alarm is milder but not gone) |
 | Course build | Uploads that finish together no longer save the exam questions twice; existing copies are removed at the next audit start (2026-12-30) |
 | Audit start | No longer holds the database lock while the model is asked, which cost 15 seconds and a trace event (2026-12-30) |
+| Slide and exam layout | Page footers and agenda slides are no planned content, every bullet is a point of its own, the title of an exam is no question, exam findings quote their question, "discuss" is a soft skill only for one's own results (2026-12-30) |
 | Live feedback | Provisional check of text being edited (level, objectives, evidence, uncertainty) in the Approval Center and the workbench; rules only |
 | Creation | Slide-outline drafts; brief, standard and detailed variants (2026-11-14; test mode only) |
 | Lecturer control | Pause, change intent or rules, continue a running audit; pause limit (2026-11-14) |

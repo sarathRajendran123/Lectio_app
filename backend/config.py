@@ -78,6 +78,7 @@ class Settings(BaseSettings):
     delivery_point_term_coverage: float = 0.4    # share of a planned point's content words a transcript segment must contain
     delivery_point_similarity: float = 0.55      # or: semantic similarity (neural backend only)
     delivery_covered_share: float = 0.6          # share of a section's points that must be addressed to count as covered
+    delivery_running_line_share: float = 0.5     # a line on this share of a document's pages (at least 3) is a header or footer, not content
     delivery_unplanned_term_overlap: float = 0.25  # below this (and below the similarity) a segment is taught-but-not-planned
     delivery_unplanned_similarity: float = 0.4
     delivery_min_segment_terms: int = 12         # shorter transcript segments are small talk, never flagged
