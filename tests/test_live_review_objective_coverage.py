@@ -10,8 +10,8 @@ from rag.chunking.chunk_models import RetrievedChunk
 class Agent:
     """Search stand-in: each objective has its own three passages per document group, except the (objective, group) pairs in `missing`."""
 
-    def __init__(self, missing=()):
-        self.missing, self.human = missing, None
+    def __init__(self, missing=(), closest=()):
+        self.missing, self.closest, self.human = missing, closest, None
 
     def _retrieve(self, query, course_id, top_k, where):
         kind = where['artifact_type']['$in'][0]
@@ -19,6 +19,11 @@ class Agent:
             return []
         return [RetrievedChunk(f'{query}-{kind}-{n}', f'Passage {n} on {query} from {kind}.', .7, 'artifact', kind, course_id, 1, None, None, None)
                 for n in range(top_k)]
+
+    def _closest(self, query, course_id, top_k, where):
+        kind = where['artifact_type']['$in'][0]
+        return [RetrievedChunk(f'closest-{query}-{kind}', 'Weights change during training.', .55, 'artifact', kind, course_id, 5, None, None, None)
+                ] if (query, kind) in self.closest else []
 
     def _parse_json(self, raw):
         return json.loads(raw)
@@ -66,6 +71,15 @@ def test_an_objective_found_only_in_the_syllabus_is_described_as_a_possible_sear
     note = agent.human.split('The search found no passage')[1]
     assert 'can be a search miss' in note and 'LO2: neural networks (searched in: slides' in note
     assert 'searched in: syllabus' not in note and 'LO1' not in note
+
+
+def test_an_objective_without_a_clear_match_gets_its_closest_passages_and_is_named():
+    unmatched = (('LZ2: neuronale Netze', 'slides'),)
+    agent = Agent(missing=unmatched, closest=unmatched)
+    _, sources, _ = _compute(agent, state(['LZ1: Suche', 'LZ2: neuronale Netze']), 'metadata_content')
+    assert 'closest-LZ2: neuronale Netze-slides' in sources and 'found no passage' not in agent.human
+    note = agent.human.split('no clear match')[1]
+    assert 'LZ2: neuronale Netze (searched in: slides' in note and 'searched in: syllabus' not in note and 'LZ1' not in note
 
 
 def test_a_course_without_objectives_is_still_searched_by_its_title():

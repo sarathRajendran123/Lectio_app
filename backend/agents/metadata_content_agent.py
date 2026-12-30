@@ -41,6 +41,7 @@ WARNING_THRESHOLD = 0.55
 
 class MetadataContentAlignmentAgent(BaseAgent):
     name = "metadata_content_agent"
+    unclear = False      # the last objective had no clear match, only closest passages
 
     def run(self, state: LectioWorkflowState) -> LectioWorkflowState:
         course_id = state["course_id"]
@@ -115,7 +116,7 @@ class MetadataContentAlignmentAgent(BaseAgent):
                 "evidence_chunk_ids": getattr(self,"last_evidence",[]),
                 "search_translation": translated,
                 "translation_status": translation_status,
-                "status":  "needs_review" if translation_status == 'failed' or (lexical_live and score < WARNING_THRESHOLD) else "pass" if score >= PASS_THRESHOLD else
+                "status":  "needs_review" if translation_status == 'failed' or self.unclear or (lexical_live and score < WARNING_THRESHOLD) else "pass" if score >= PASS_THRESHOLD else
                            "warning" if score >= WARNING_THRESHOLD else "fail",
             })
             if gap:
@@ -185,8 +186,15 @@ class MetadataContentAlignmentAgent(BaseAgent):
         # Interleave the ranked lists without comparing scores from different
         # queries. Duplicate passages are retained only at their earliest rank.
         candidates = [chunk for pair in zip_longest(original, translation) for chunk in pair if chunk is not None]
+        # Nothing passed the reranker's cut-off. That is no proof of absence: it also drops taught material in other
+        # words. Score the closest passages instead of 0.0 and ask the lecturer to check them.
+        no_match = not candidates
+        if no_match:
+            closest = [self._closest(q, course_id, top_k, where) for q in (clo_text, translated) if q]
+            candidates = [chunk for pair in zip_longest(*closest) for chunk in pair if chunk is not None]
         chunks = useful_evidence(candidates, limit=3, preserve_order=True,
                                  objective_text=clo_text + ' ' + (translated or ''))
+        self.unclear = no_match and bool(chunks)
 
         self.last_evidence = [c.chunk_id for c in chunks[:3]]
         if not chunks:
@@ -223,12 +231,16 @@ class MetadataContentAlignmentAgent(BaseAgent):
 
         gap = None
         if final < WARNING_THRESHOLD:
-            sev = "warning" if settings.runtime_mode == 'live' and getattr(settings, 'retrieval_backend', 'neural') == 'lexical' else ("critical" if final < 0.4 else "warning")
+            sev = "warning" if self.unclear or settings.runtime_mode == 'live' and getattr(settings, 'retrieval_backend', 'neural') == 'lexical' else ("critical" if final < 0.4 else "warning")
             gap = AlignmentGap(
                 gap_id=str(uuid.uuid4()),
                 gap_type="clo_not_covered",
                 severity=sev,
                 description=(
+                    f"{clo_code}: Unclear, please check. No passage clearly matches this objective; it may be taught in "
+                    f"other words or not at all. The closest passages reach a similarity of {semantic_score:.2f} and "
+                    f"contain {keyword_score:.0%} of its key words."
+                ) if self.unclear else (
                     f"{clo_code} coverage score {final:.2f} is below threshold. "
                     f"Keyword coverage: {keyword_score:.0%}. "
                     f"Best retrieval match: {semantic_score:.2f}."

@@ -47,16 +47,22 @@ DIMENSIONS={
 
 def _review_passages(agent,course_id,groups,queries,limit):
     """Passages for one review, shared fairly: the best passage of every query in every document group comes first, then
-    the second best, and so on up to `limit`. Returns (passages, searches that found nothing, searches whose passages did
-    not fit); a search is named "query (searched in: document types)", because an objective is always found in the
-    syllabus that states it and can still be unfound in the slides."""
+    the second best, and so on up to `limit`. A search without a clear match contributes its closest passages. Returns
+    (passages, searches that found nothing, searches without a clear match, searches whose passages did not fit); a search
+    is named "query (searched in: document types)", because an objective is always found in the syllabus that states it
+    and can still be unfound in the slides."""
     ranked=[(f"{query} (searched in: {', '.join(group)})",agent._retrieve(query,course_id,3,{'artifact_type':{'$in':group}})) for query in queries for group in groups]
+    unclear=[]
+    for i,(name,chunks) in enumerate(ranked):
+        if chunks:continue
+        chunks=agent._closest(queries[i//len(groups)],course_id,3,{'artifact_type':{'$in':groups[i%len(groups)]}})
+        if chunks:ranked[i]=(name,chunks);unclear.append(name)
     context={}
     for rank in range(3):
         for _,chunks in ranked:
             if rank<len(chunks) and len(context)<limit:context.setdefault(chunks[rank].chunk_id,chunks[rank])
-    return (list(context.values()),[name for name,chunks in ranked if not chunks],
-        [name for name,chunks in ranked if chunks and not any(c.chunk_id in context for c in chunks)])
+    left_out=[name for name,chunks in ranked if chunks and not any(c.chunk_id in context for c in chunks)]
+    return list(context.values()),[name for name,chunks in ranked if not chunks],[name for name in unclear if name not in left_out],left_out
 
 def _compute(agent,state,dimension,extra=''):
     """Use retrieved evidence, not the entire corpus; never trust model source references."""
@@ -64,7 +70,7 @@ def _compute(agent,state,dimension,extra=''):
     objectives=[c['text'] for m in state.get('modules',[]) for c in m.get('clos',[])]
     # Every objective the model is shown is also searched. Searching only the first three made it report the rest as missing.
     queries=list(dict.fromkeys(objectives[:20])) or [state.get('course_metadata',{}).get('title','course')]
-    context,not_found,left_out=_review_passages(agent,state['course_id'],DIMENSIONS[dimension],queries,settings.live_review_max_passages)
+    context,not_found,unclear,left_out=_review_passages(agent,state['course_id'],DIMENSIONS[dimension],queries,settings.live_review_max_passages)
     if not context:return None
     sources={c.chunk_id:c for c in context}
     sources.update({f'S{i}': c for i, c in enumerate(context, 1)})
@@ -79,6 +85,7 @@ def _compute(agent,state,dimension,extra=''):
     human=(state.get('guidance') or 'COURSE INTENT: the lecturer has not stated one.')+'\n\n'+f'Dimension: {dimension}. Course metadata: {state.get("course_metadata",{})}. Objectives: {objectives[:20]}. '+\
         'Sources:\n'+'\n'.join(f'ID=S{i}; source_id={c.chunk_id}; type={c.artifact_type}\n{c.text[:1200]}' for i, c in enumerate(context, 1))
     if objectives and not_found:human+='\n\nThe search found no passage for these objectives in the named document types. That can be a search miss, so say "not found in the supplied passages", never that the course lacks it: '+str(not_found)
+    if objectives and unclear:human+='\n\nFor these objectives the search has no clear match in the named document types; the sources only include the closest passages. Read those before you decide, because the objective may be covered in other words. If they do not cover it, say "not found in the supplied passages", never that the course lacks it: '+str(unclear)
     if objectives and left_out:human+='\n\nPassages for these objectives were found in the named document types but left out for length. Report nothing as missing for them: '+str(left_out)
     if extra:human+='\n\n'+extra
     def check(raw):
