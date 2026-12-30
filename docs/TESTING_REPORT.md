@@ -473,3 +473,7 @@ Also run, all without errors, on the version before the layout fixes (01c24e0): 
 ## Update 2026-12-30 (both changes together)
 
 `LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`, run as four parallel parts on Linux, Python 3.13, test mode: **527 passed, 6 skipped** on SQLite and **529 passed, 4 skipped** on PostgreSQL. `tests/test_exam_questions_saved_once.py` (now 10 cases) no longer needs the local search models. `check_local_integration.py`, `check_browser.py` and the three AI-written courses on PostgreSQL were run again on this version without errors, with the same findings as on SQLite.
+
+## Update 2026-12-30 (after the live check)
+
+Same command and environment: **531 passed, 6 skipped** on SQLite, **533 passed, 4 skipped** on PostgreSQL. New: three cases in `tests/test_agent_communication.py`, one in `tests/test_slide_and_exam_layout.py`. The live runs are described in `DEVELOPMENT_PROGRESS.md`.

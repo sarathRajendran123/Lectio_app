@@ -78,6 +78,12 @@ def test_text_that_may_be_a_question_is_kept():
     assert _exam("Explain chaining.", "Compare it with probing.") == {0: ["Explain chaining."], 1: ["Compare it with probing."]}
 
 
+def test_points_that_were_split_from_their_question_are_no_question():
+    assert _exam("Question 1: Explain chaining.", "(12 points)", "(15 Punkte)\nQuestion 2: Apply binary search.") == {
+        0: ["Explain chaining."], 1: [], 2: ["Apply binary search."]}
+    assert _exam("Explain chaining.", "(12 points)") == {0: ["Explain chaining."], 1: []}                 # also without numbered tasks
+
+
 @pytest.mark.parametrize("heading,first,second", [
     ("Lernziele", "LZ1: Die Studierenden können die Verkettung erklären.", "LZ2: Die Studierenden können die Suche anwenden."),
     ("Learning outcomes", "LO1: The students can explain chaining in a hash table.", "LO2: The students can apply binary search to a list.")])

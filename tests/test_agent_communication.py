@@ -6,6 +6,8 @@ and two exam questions that are taught in other words. The cross-check must lowe
 import time
 from types import SimpleNamespace
 
+import pytest
+
 from test_file_review import _course
 
 
@@ -127,3 +129,27 @@ def test_a_competence_objective_without_a_score_does_not_stop_the_cross_check():
     weak = {'code': 'LO7', 'score': .3, 'status': 'fail', 'evidence_chunk_ids': []}
     assert _taught_by(ethics)[0] == 'agrees'
     assert _taught_by(ethics, weak)[0] == _taught_by(weak, ethics)[0] == 'agrees'
+
+
+@pytest.mark.parametrize('objective,question,passages', [
+    ('Design a reinforcement learning agent with Q-learning', 'Design a reinforcement learning agent that uses Q-learning to leave a maze.', []),
+    ('Einen Agenten für bestärkendes Lernen mit Q-Learning entwerfen', 'Entwerfen Sie einen Agenten für bestärkendes Lernen mit Q-Learning.', []),
+    ('Design a reinforcement learning agent with Q-learning', 'Design a reinforcement learning agent that uses Q-learning to leave a maze.', [.9])])
+def test_a_question_without_any_teaching_passage_is_no_evidence_that_its_objective_is_taught(monkeypatch, objective, question, passages):
+    """Seen in the live runs of 2026-12-30: Q-learning is examined but never taught, and the finding was lowered with a false answer."""
+    from agents.content_assessment_agent import ContentAssessmentAlignmentAgent
+    from agents.graph.state import AlignmentGap, AlignmentResult
+    from services import peer_review
+    monkeypatch.setattr(peer_review, 'send', lambda *a, **k: 'm')
+    agent = ContentAssessmentAlignmentAgent()
+    monkeypatch.setattr(agent, '_retrieve', lambda *a, **k: [SimpleNamespace(chunk_id='s', score=p, text='Q-learning') for p in passages])
+    exam = {'id': 'a', 'title': 'exam.pdf · source 1', 'questions': [{'text': question}]}
+    gaps = agent._audit_assessment(exam, 'c')[1]
+    untaught = AlignmentGap('g', 'clo_not_covered', 'warning', 'x', 'clo', 'o8', .1, 'r', [])
+    state = {'run_id': 'r', 'course_id': 'c', 'modules': [{'clos': [{'id': 'o8', 'code': 'LO8', 'text': objective}]}], 'assessments': [exam],
+             'alignment_results': {'metadata_content': AlignmentResult('metadata_content_agent', 'metadata_content', .4, 'fail', [untaught], {}),
+                                   'content_assessment': AlignmentResult('content_assessment_agent', 'content_assessment', 0., 'fail', gaps)}}
+    summary = peer_review.cross_check(state)
+    assert summary['disagrees'] == (1 if passages else 0) and untaught.severity == ('info' if passages else 'warning')
+    if not passages:
+        assert [g.gap_type for g in gaps] == ['assessment_no_content'] and question[:60] in gaps[0].description

@@ -89,7 +89,7 @@ def _exam_questions(rows) -> dict:
             parts, mark = _TASK_MARK.split(text), _TASK_MARK.search(text)
             if front and '?' not in parts[0] and not _POINTS.search(parts[0]): parts = parts[1:]
             front = front and not mark
-            questions[chunk_id] = [t.strip() for t in parts if t.strip()][:50]
+            questions[chunk_id] = [t.strip() for t in parts if re.search(r'\w', _POINTS.sub('', t))][:50]     # "(12 points)" alone asks nothing
     return questions
 
 

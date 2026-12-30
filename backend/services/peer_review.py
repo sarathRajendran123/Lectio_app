@@ -54,8 +54,11 @@ def _clo_scores(results):
 
 
 def _unsupported_questions(results):
+    """Exam questions with weak teaching support, and those for which the search found nothing at all."""
     r = results.get("content_assessment")
-    return [_question_of(g) for g in (r.gaps if r else []) if g.gap_type == "assessment_weak_support"]
+    gaps = r.gaps if r else []
+    return ([_question_of(g) for g in gaps if g.gap_type == "assessment_weak_support"]
+            + [q for g in gaps if g.gap_type == "assessment_no_content" for q in (g.detail or {}).get("questions") or []])
 
 
 def _objective_taught(results, objective, text_for_match):

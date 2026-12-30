@@ -131,11 +131,13 @@ class ContentAssessmentAlignmentAgent(BaseAgent):
                 description=(
                     f"Assessment '{title}' cannot be matched to any course content. "
                     "It may cover topics not present in uploaded materials."
+                    + (f' Question: "{questions[0][:120]}"' if len(questions) == 1 else "")
                 ),
                 affected_entity_type="assessment",
                 affected_entity_id=assessment.get("id"),
                 score=0.0,
                 recommendation="Upload the assessment document and verify topic coverage.",
+                detail={"questions": [q[:400] for q in questions]},
             )
             return 0.0, [gap], tokens
 

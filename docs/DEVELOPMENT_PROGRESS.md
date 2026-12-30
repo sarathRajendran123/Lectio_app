@@ -621,3 +621,18 @@ The three AI-written courses still produced false findings that came from rules,
 **Side effects:** single bullets that the lecture skipped now show as "partly" covered (info; 4 on the clean course, 1 before). Two more slide titles per English course are listed as "not in the module description" (info), because the footer no longer supplies the matching words. The German ethics objective, which is taught, is now scored and falls below the limit in test mode (0.49). An exam already read before this change keeps its title entry until the file is uploaded again.
 
 **Verified:** `tests/test_slide_and_exam_layout.py` (18, German and English; 14 fail without the change); full suite 517 passed, 6 skipped on SQLite and 519 passed, 4 skipped on PostgreSQL, test mode.
+
+## Live check of the three courses, and two errors it showed (2026-12-30)
+
+One live run per AI-written course (Windows, claude-sonnet-5.5, 0.293 credits reported together, audits of 63 to 67 s) on the version with the two changes above:
+
+- No model reply was cut off and none needed the fallback model; the Bloom level replies used 30 to 286 tokens (limit 400). Every exam question and objective is saved once, no error in the server logs.
+- English course with gaps: all 12 warnings of the model review name a planted gap. German course: 12 of 14 do; one mixes an untaught with a taught objective, one (neural networks "only partly shown") is false. The genetic algorithms slides that were never lectured are now reported in both languages.
+- Clean course: 3 of 3 model warnings are still false (neural networks: the "Backpropagation" slide is not among the passages), and so are 3 rule warnings: neural networks "unclear", "(12 points)" as an exam question, and "ethics not assessed" although question 6 of the exam asks about it.
+
+Fixed after the run:
+
+- `peer_review._unsupported_questions` read only `assessment_weak_support`. When the search finds nothing at all for a question the finding is `assessment_no_content`, so the cross-check answered "I found teaching material that supports that question" and lowered the untaught Q-learning objective to a note. That finding now carries and quotes its question, and the cross-check reads it.
+- `_exam_questions`: points that the passage splitter separated from their question ("(12 points)") are no question.
+
+**Verified:** three new cases in `tests/test_agent_communication.py` (two fail without the change, the third checks that a supported question still lowers the finding) and one in `tests/test_slide_and_exam_layout.py`; full suite 531 passed, 6 skipped on SQLite and 533 passed, 4 skipped on PostgreSQL. **Not verified:** these two fixes with the paid model; a full-size course; how much live results vary between runs.
