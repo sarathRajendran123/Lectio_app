@@ -9,10 +9,10 @@ import asyncio
 import json
 import logging
 import re
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from config import settings
 from db.models.artifact import Chunk, CourseArtifact
-from db.models.course import LearningObjective, Module
+from db.models.course import Course, LearningObjective, Module
 from knowledge.bloom_classifier import classify_text
 from rag.local_service import STOP, terms
 from services.topic_clusters import cluster
@@ -67,10 +67,14 @@ def _llm_texts(top: list[dict], info: dict, german: bool, intent_text: str = "")
     return check(reply.content)
 
 
+async def _has_objectives(course_id, db) -> bool:
+    return bool(await db.scalar(select(func.count(LearningObjective.id)).join(Module, LearningObjective.module_id == Module.id)
+                                .where(Module.course_id == course_id)))
+
+
 async def derive_missing_objectives(course_id, db) -> dict:
     from db.chunk_visibility import current_chunk
-    if await db.scalar(select(func.count(LearningObjective.id)).join(Module, LearningObjective.module_id == Module.id)
-                       .where(Module.course_id == course_id)):
+    if await _has_objectives(course_id, db):
         return {'objectives_derived': 0}
     rows = (await db.execute(select(Chunk, CourseArtifact).join(CourseArtifact, Chunk.artifact_id == CourseArtifact.id)
             .where(Chunk.course_id == course_id, CourseArtifact.processing_status == 'done', current_chunk(),
@@ -95,6 +99,10 @@ async def derive_missing_objectives(course_id, db) -> dict:
             texts = await asyncio.to_thread(derive)
         except Exception as exc:   # fall back to templates; never block the audit
             logger.warning('Outcome derivation by model failed (%s); using templates.', type(exc).__name__)
+    # Another audit start may have derived them during the model call: take the write lock on the course and look again.
+    await db.execute(update(Course).where(Course.id == course_id).values(updated_at=Course.updated_at))
+    if await _has_objectives(course_id, db):
+        return {'objectives_derived': 0}
     module_count = await db.scalar(select(func.count(Module.id)).where(Module.course_id == course_id)) or 0
     module = Module(course_id=course_id, title=MODULE_TITLE, sequence_number=module_count + 1,
         description='Outcomes inferred from uploaded materials because none were stated. Ranked by topic size, document spread and '

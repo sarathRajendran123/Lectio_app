@@ -459,3 +459,7 @@ Changed tests:
 ## Update 2026-12-30 (parallel course builds)
 
 `LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`, run as three parallel parts: **499 passed, 6 skipped** (Linux, Python 3.13, SQLite, test mode). New: `tests/test_parallel_course_build.py` (9 cases), two cases in `tests/test_agent_communication.py`, one in `tests/test_bloom.py`. These three files also pass on PostgreSQL (55 passed).
+
+## Update 2026-12-30 (audit start without a long lock)
+
+Full suite in four parallel parts on Windows, Python 3.13, SQLite, test mode, with the real-model tests: **513 passed, 2 skipped**. New: `tests/test_exam_questions_saved_once.py` (8 cases). The whole-app test and the clean-up on database copies are described in `DEVELOPMENT_PROGRESS.md`.

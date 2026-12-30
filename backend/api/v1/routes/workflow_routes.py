@@ -72,11 +72,17 @@ async def start_audit(
         raise HTTPException(status_code=403, detail="Access denied.")
 
     from services.admission import admit_audit
-    await admit_audit(course_id,db)
-    from services.course_model import extract_course_model
-    await extract_course_model(course_id, db)
     from services.auto_derive import derive_missing_objectives
-    await derive_missing_objectives(course_id, db)
+    from services.course_model import extract_course_model
+    # Twice on purpose. The structure build may ask the model, which takes seconds, so the first round releases the
+    # admission lock before it: on SQLite that is the write lock, and the call's own trace event waited 15 s for it and was
+    # lost. The second round admits the audit under the lock and picks up what changed meanwhile, normally nothing.
+    for last in (False, True):
+        await admit_audit(course_id,db)
+        if not last:
+            await db.commit()
+        await extract_course_model(course_id, db)
+        await derive_missing_objectives(course_id, db)
     run_id = await workflow_service.start_run(
         course_id=str(course_id),
         initiated_by=str(user.id),
