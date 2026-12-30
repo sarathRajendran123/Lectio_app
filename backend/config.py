@@ -66,6 +66,7 @@ class Settings(BaseSettings):
     openrouter_model_variants: list[str] = []
     llm_max_tokens_audit: int = 6000   # reasoning models spend part of this on thinking
     llm_max_tokens_generation: int = 3000
+    live_review_max_passages: int = 30  # passages one model review sees; each objective gets its best passage first
     llm_retry_wait_seconds: float = 6.0  # one pause + second pass when every model is rate-limited
     llm_reasoning_effort: str = "low"   # limits hidden thinking tokens on reasoning models ("" disables)
     quality_threshold: float = 0.6     # Stakeholder gate: drafts below this are retried, then shown with a warning

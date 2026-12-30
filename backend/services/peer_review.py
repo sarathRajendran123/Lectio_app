@@ -61,11 +61,18 @@ def _unsupported_questions(results):
 def _objective_taught(results, objective, text_for_match):
     """Promised -> taught agent: does an objective about this text have strong teaching evidence in my results?"""
     scores = _clo_scores(results)
-    best = None
+    best, unclear = None, None
     for o in objective:
         c = scores.get(o.get("code") or o.get("text")) or next((v for v in scores.values() if v.get("text") == o.get("text")), None)
-        if c and (best is None or c.get("score", 0) > best[1].get("score", 0)):
+        if not c or c.get("score") is None:   # not assessable from documents: no evidence either way
+            continue
+        if c.get("status") == "needs_review":   # only the closest passages, no clear match: not evidence of teaching
+            unclear = unclear or o
+        elif best is None or c["score"] > best[1]["score"]:
             best = (o, c)
+    if not best and unclear:
+        return ("agrees", f"Objective {unclear.get('code') or unclear['text'][:40]} covers this subject, but my own search for it was "
+                "unclear, so I cannot contradict you.", [])
     if not best:
         return "agrees", "No objective I checked covers this subject, so I have no teaching evidence that would contradict you.", []
     o, c = best

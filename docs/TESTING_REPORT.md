@@ -447,3 +447,11 @@ Changed tests:
 ## Update 2026-12-12 (both redesigns merged)
 
 `LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`: **460 passed, 6 skipped** in 192 s (Linux, Python 3.13, SQLite, test mode). Changed: `tests/test_redesign_pages.py` reads the objectives table from `views/_course_structure.py` (the Results page was not kept). The two login tests that failed on `testing` alone (`test_user_accounts.py`, order-dependent login throttle) pass with the conftest fix of 2026-11-20.
+
+## Update 2026-12-30 (the model review searches every objective)
+
+Full suite in four parallel parts on Windows, Python 3.13, SQLite, test mode, with the real-model tests: **482 passed, 2 skipped**. The same suite before the change: 474 passed, 1 failed, 2 skipped; the failure (`test_workflow_object_isolation_and_deleted_sources`) came with `database is locked` messages under parallel load and passes alone. New: `tests/test_live_review_covers_every_objective.py` (7: evidence for every objective in English and German, a search miss is named as such, the passage limit, objectives that did not fit, no duplicate passages). The live comparison is in `DEVELOPMENT_PROGRESS.md`.
+
+## Update 2026-12-30 (an empty search is "unclear")
+
+Related test files on Windows, Python 3.13, SQLite, test mode: **91 passed** (`test_live_review_covers_every_objective.py`, `test_objective_without_clear_match.py`, `test_live_review_evidence_limit.py`, `test_agents.py`, `test_cross_language.py`, `test_phase1_completion.py`, `test_phase1_governance.py`). After the last change to the choice of passages the first two files were run again: **18 passed**. New: `tests/test_cross_check_unclear_objective.py` (4). Full suite with all changes of 2026-12-30: see the last entry of that date. The offline comparison is in `DEVELOPMENT_PROGRESS.md`.

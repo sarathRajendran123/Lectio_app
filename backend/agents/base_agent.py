@@ -87,19 +87,24 @@ class BaseAgent:
             self._rag = RAGService.get_instance()
         return self._rag
 
-    def _retrieve(self, query: str, course_id: str, top_k: int = 8, where: Optional[dict] = None):
+    def _retrieve(self, query: str, course_id: str, top_k: int = 8, where: Optional[dict] = None, rerank: bool = True):
         """Retrieve grounded context chunks."""
         chunks = self._get_rag().retrieve(
             query=query,
             course_id=course_id,
             top_k=top_k,
             where=where,
-            rerank=True,
+            rerank=rerank,
         )
         from services import trace
         trace.emit("tool_call", {"tool": "retrieve", "query_fingerprint": trace.fingerprint(query)[:16], "top_k": top_k,
                                  "filter": where, "results": len(chunks), "chunk_ids": [c.chunk_id for c in chunks[:8]]})
         return chunks
+
+    def _closest(self, query: str, course_id: str, top_k: int = 8, where: Optional[dict] = None):
+        """The nearest passages by measured similarity, for a query whose results the reranker all dropped. They are no
+        clear match: the reranker also drops taught material that is worded differently, so show them as "please check"."""
+        return sorted(self._retrieve(query, course_id, max(top_k, 10), where, rerank=False), key=lambda c: c.score, reverse=True)[:top_k]
 
     # ── LLM Utilities ─────────────────────────────────────────────────────────
 
