@@ -61,26 +61,20 @@ def _unsupported_questions(results):
 def _objective_taught(results, objective, text_for_match):
     """Promised -> taught agent: does an objective about this text have strong teaching evidence in my results?"""
     scores = _clo_scores(results)
-    best, unclear = None, None
+    best = None
     for o in objective:
         c = scores.get(o.get("code") or o.get("text")) or next((v for v in scores.values() if v.get("text") == o.get("text")), None)
-        if not c or c.get("score") is None:   # not assessable from documents: no evidence either way
-            continue
-        if c.get("status") == "needs_review":   # only the closest passages, no clear match: not evidence of teaching
-            unclear = unclear or o
-        elif best is None or c["score"] > best[1]["score"]:
+        # No score: a competence objective, not checked against teaching material. Unclear: only the closest passages, no evidence.
+        if c and c.get("score") is not None and not c.get("unclear") and (best is None or c["score"] > best[1]["score"]):
             best = (o, c)
-    if not best and unclear:
-        return ("agrees", f"Objective {unclear.get('code') or unclear['text'][:40]} covers this subject, but my own search for it was "
-                "unclear, so I cannot contradict you.", [])
     if not best:
-        return "agrees", "No objective I checked covers this subject, so I have no teaching evidence that would contradict you.", []
+        return "agrees", "No objective I checked covers this subject with clear teaching evidence, so I cannot contradict you.", []
     o, c = best
     label = o.get("code") or o["text"][:40]
-    if c.get("score", 0) >= TAUGHT:
+    if c["score"] >= TAUGHT:
         return ("disagrees", f"Objective {label} covers this subject, and I found strong teaching evidence for it "
                 f"({c['score']:.0%}). The material is probably there in other words.", c.get("evidence_chunk_ids") or [])
-    return "agrees", f"Objective {label} covers this subject, but I found weak teaching evidence for it too ({c.get('score', 0):.0%}).", []
+    return "agrees", f"Objective {label} covers this subject, but I found weak teaching evidence for it too ({c['score']:.0%}).", []
 
 
 def _ask(state, finding, asker, peer, question, verdict_fn):

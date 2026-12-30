@@ -27,6 +27,9 @@ Status: Done, In progress, Open. Update this file with every change (see `Rules.
 | Paperclip | Real Paperclip (2026.1117.0) as the outer layer: company, goal, Course Director on the process adapter, audit tasks handed to the lecturer through a human-only confirmation; `scripts/paperclip_setup.py`; three defects of the adapter found by the first real run and fixed (2026-11-20; Lectio in test mode) |
 | Retrieval speed | Each course's passages and vectors read once and reused until the course changes; cosine search with numpy; reranker scores reused (2026-11-16) |
 | Live model | claude-sonnet-5.5 with gpt-6.1-terra as fallback, chosen after a three-model comparison on the real course (2026-11-16) |
+| Model review | Searches every listed objective instead of the first three and names searches that found nothing (2026-12-30) |
+| Search cut-off | An objective whose passages the reranker all dropped is scored on the closest ones and reported as "unclear, please check"; the model review gets them too (2026-12-30; checked live on two small courses, one false alarm is milder but not gone) |
+| Course build | Uploads that finish together no longer save the exam questions twice (2026-12-30) |
 | Live feedback | Provisional check of text being edited (level, objectives, evidence, uncertainty) in the Approval Center and the workbench; rules only |
 | Creation | Slide-outline drafts; brief, standard and detailed variants (2026-11-14; test mode only) |
 | Lecturer control | Pause, change intent or rules, continue a running audit; pause limit (2026-11-14) |
@@ -39,9 +42,6 @@ Status: Done, In progress, Open. Update this file with every change (see `Rules.
 | File review | "Review this file" on the Documents page: per-file points with why, evidence and a draft button; model review in live mode (2026-12-08) |
 | Agent communication | Agents send each other messages in the trace; cross-check of serious findings; conversation view on the Audit page (2026-12-08) |
 | Docs | PRD, Architecture, Design, Rules, Memory, Tasks, roadmap, progress, security checklist, testing report, schema, release checklist |
-| Audit | The model review searches every objective it is shown, not only the first three; model findings on a course without planted gaps went from 16 to 11 in one live run each (2026-12-30) |
-| Audit | An objective without a clear search match is shown with its closest passages as "unclear, please check" instead of 0.0; checked offline on three generated courses and in one live run on two of them (2026-12-30) |
-| Course setup | Exam questions are saved once when several uploads finish close together (2026-12-30) |
 
 ## Open
 | Priority | Task | Notes |

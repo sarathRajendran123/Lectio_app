@@ -73,11 +73,8 @@ async def extract_model(course_id:UUID,user=Depends(get_current_user),db=Depends
     await _assert_course_access(course_id,user,db)
     from services.admission import assert_idle
     await assert_idle(course_id,db)
-    from services.course_model import build_lock, extract_course_model
-    async with build_lock(course_id):
-        result=await extract_course_model(course_id,db)
-        await db.commit()
-    return result
+    from services.course_model import extract_course_model
+    return await extract_course_model(course_id,db)
 
 @router.get('/courses/{course_id}/matrix')
 async def matrix(course_id:UUID,user=Depends(get_current_user),db=Depends(get_db, scope="function")):

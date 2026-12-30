@@ -448,14 +448,18 @@ Changed tests:
 
 `LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`: **460 passed, 6 skipped** in 192 s (Linux, Python 3.13, SQLite, test mode). Changed: `tests/test_redesign_pages.py` reads the objectives table from `views/_course_structure.py` (the Results page was not kept). The two login tests that failed on `testing` alone (`test_user_accounts.py`, order-dependent login throttle) pass with the conftest fix of 2026-11-20.
 
-## Update 2026-12-30 (the model review searches every objective)
+## Update 2026-12-30 (model review searches every objective)
 
-Full suite in four parallel parts on Windows, Python 3.13, SQLite, test mode, with the real-model tests: **482 passed, 2 skipped**. The same suite before the change: 474 passed, 1 failed, 2 skipped; the failure (`test_workflow_object_isolation_and_deleted_sources`) came with `database is locked` messages under parallel load and passes alone. New: `tests/test_live_review_covers_every_objective.py` (7: evidence for every objective in English and German, a search miss is named as such, the passage limit, objectives that did not fit, no duplicate passages). The live comparison is in `DEVELOPMENT_PROGRESS.md`.
+`LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`, run as three parallel parts: **477 passed, 6 skipped** (Linux, Python 3.13, SQLite, test mode). New: `tests/test_live_review_objective_coverage.py` (8 cases); 7 of them fail without the fix. The model is a stand-in in these tests.
 
-## Update 2026-12-30 (an empty search is "unclear")
+## Update 2026-12-30 (objectives without a clear match)
 
-Related test files on Windows, Python 3.13, SQLite, test mode: **91 passed** (`test_live_review_covers_every_objective.py`, `test_objective_without_clear_match.py`, `test_live_review_evidence_limit.py`, `test_agents.py`, `test_cross_language.py`, `test_phase1_completion.py`, `test_phase1_governance.py`). After the last change to the choice of passages the first two files were run again: **18 passed**. New: `tests/test_cross_check_unclear_objective.py` (4). Full suite with all changes of 2026-12-30: see the last entry of that date. The offline comparison is in `DEVELOPMENT_PROGRESS.md`.
+`LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`, run as three parallel parts: **487 passed, 6 skipped** (Linux, Python 3.13, SQLite, test mode). New: `tests/test_search_cutoff.py` (7 cases, real search service and reranker class with stand-ins for the two models) and three cases in `tests/test_live_review_objective_coverage.py`.
 
-## Update 2026-12-30 (exam questions are saved once)
+## Update 2026-12-30 (parallel course builds)
 
-Full suite in four parallel parts on Windows, Python 3.13, SQLite, test mode, with the real-model tests and all changes of 2026-12-30: **501 passed, 2 skipped**. New: `tests/test_exam_questions_saved_once.py` (4). These and the 4 tests in `tests/test_cross_check_unclear_objective.py` fail when the fixes are taken out.
+`LECTIO_SKIP_MODEL_TESTS=1 python -m pytest -q`, run as three parallel parts: **496 passed, 6 skipped** (Linux, Python 3.13, SQLite, test mode). New: `tests/test_parallel_course_build.py` (6 cases), two cases in `tests/test_agent_communication.py`, one in `tests/test_bloom.py`. These three files also pass on PostgreSQL (52 passed).
+
+## Update 2026-12-30 (both versions joined)
+
+Full suite in four parallel parts on Windows, Python 3.13, SQLite, test mode, with the real-model tests: **525 passed, 2 skipped**. New next to the files above: `tests/test_exam_questions_saved_once.py` (5), `tests/test_live_review_covers_every_objective.py` (12), `tests/test_objective_without_clear_match.py` (6).

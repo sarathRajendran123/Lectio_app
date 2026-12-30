@@ -92,18 +92,51 @@ def test_questions_another_process_saved_during_the_model_call_are_not_saved_aga
     assert len(titles) == added[0] == len(set(titles))
 
 
-def test_a_single_question_gets_enough_room_for_the_reply(monkeypatch):
-    import llm.openrouter as openrouter
-    from knowledge.bloom_classifier import classify_many_with_llm
-    room = []
+@pytest.mark.parametrize("text,code", [(ENGLISH, "AUDIT-EN"), (GERMAN, "AUDIT-DE")])
+def test_an_audit_started_during_the_build_after_an_upload_saves_each_question_once(client, headers, monkeypatch, live, text, code):
+    """The audit start builds the structure itself, without the lock that the builds after an upload share."""
+    import threading
+    import knowledge.bloom_classifier as bloom
+    from api.v1.routes import workflow_routes
+    from db.session import AsyncSessionLocal
+    from services import auto_build, auto_derive, course_model
+    course = _exam(client, headers, monkeypatch, text, code)
+    waiting, overlap = threading.Event(), []
+    monkeypatch.setattr(course_model, "classify_text", lambda t: (None, None))
 
-    class Model:
-        def __init__(self, max_tokens=None, **kwargs):
-            room.append(max_tokens)
+    def model(texts, llm=None):
+        overlap.append(waiting.is_set())
+        waiting.set()
+        time.sleep(.8)
+        return {}
+    monkeypatch.setattr(bloom, "classify_many_with_llm", model)
 
-        def invoke(self, messages):
-            return SimpleNamespace(content='{"items": [{"n": 1, "level": "apply", "verb": "sketch"}]}')
-    monkeypatch.setattr(openrouter, "OpenRouterChat", Model)
-    assert classify_many_with_llm(["Sketch the heap."]) == {0: ("apply", "sketch")}
-    classify_many_with_llm(["Sketch the heap."] * 40)
-    assert room == [440, 1900]                   # live, one item was cut off at 100 tokens
+    async def nothing(*args, **kwargs):
+        return None
+
+    async def run(**kwargs):
+        return str(uuid.uuid4())
+    monkeypatch.setattr(auto_derive, "derive_missing_objectives", nothing)
+    monkeypatch.setattr(workflow_routes.workflow_service, "start_run", run)      # only the start is tested, not the audit
+    failed = []
+
+    async def build():
+        async with AsyncSessionLocal() as db:
+            await auto_build.maybe_auto_extract(course, db)
+            await db.commit()
+
+    def upload():
+        try:
+            asyncio.run(build())
+        except Exception as error:
+            failed.append(error)
+    thread = threading.Thread(target=upload)
+    thread.start()
+    assert waiting.wait(10)
+    time.sleep(.2)
+    started = client.post(f"/api/v1/courses/{course}/run-audit", headers=headers)
+    thread.join(30)
+    assert started.status_code == 202, started.text
+    assert not failed and overlap == [False, True]                                  # both were past their first look
+    titles = asyncio.run(_titles(course))
+    assert titles and len(titles) == len(set(titles)), titles

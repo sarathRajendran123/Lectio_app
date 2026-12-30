@@ -7,27 +7,13 @@ evidence being audited; outcomes are only taken from them when the author states
 explicitly ("Students will be able to ..."). Anything that would have to be inferred
 from delivery content is proposed for approval instead (see services/auto_build.py).
 """
-import asyncio
 import re
 from uuid import UUID, uuid5, NAMESPACE_URL
-from weakref import WeakValueDictionary
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from db.models.artifact import CourseArtifact, Chunk
-from db.models.course import Module, Week, Topic, LearningObjective, Assessment, AssessmentQuestion
+from db.models.course import Course, Module, Week, Topic, LearningObjective, Assessment, AssessmentQuestion
 from db.models.source_link import AssessmentSource
 from knowledge.bloom_classifier import classify_text
-
-_BUILD_LOCKS = WeakValueDictionary()
-
-
-def build_lock(course_id) -> asyncio.Lock:
-    """One structure build per course at a time. Hold it until the build is COMMITTED: a second build that starts
-    during the first one's model call sees no assessments yet and saves every exam question again."""
-    lock = _BUILD_LOCKS.get(str(course_id))
-    if lock is None:
-        lock = _BUILD_LOCKS[str(course_id)] = asyncio.Lock()
-    return lock
-
 
 async def _model_levels(course_id, texts) -> dict:
     """Model fallback for objectives and questions the verb rules could not classify: one bounded call,
@@ -56,15 +42,19 @@ SCHEDULE_MODULE_TITLE = 'Course schedule (from syllabus)'
 from knowledge.outline_rules import _WEEK_LINE, is_fragment_of, is_stated_outcome, outcome_lines, prose_outcomes, schedule_entries, table_schedule  # noqa: E402,F401
 
 
+async def _known(course_id, db):
+    """What the course model already holds: (modules, objective texts, assessment titles)."""
+    return (list((await db.scalars(select(Module).where(Module.course_id == course_id))).all()),
+            set((await db.scalars(select(LearningObjective.text).join(Module).where(Module.course_id == course_id))).all()),
+            set((await db.scalars(select(Assessment.title).where(Assessment.course_id == course_id))).all()))
+
+
 async def extract_course_model(course_id, db):
     from db.chunk_visibility import current_chunk
     rows = (await db.execute(select(Chunk, CourseArtifact).join(CourseArtifact,Chunk.artifact_id == CourseArtifact.id)
         .where(Chunk.course_id == course_id, CourseArtifact.processing_status == 'done', current_chunk())
         .order_by(Chunk.chunk_index))).all()
-    modules = list((await db.scalars(select(Module).where(Module.course_id == course_id))).all())
-    module = next((m for m in modules if m.title == 'Extracted source objectives'),None)
-    existing = set((await db.scalars(select(LearningObjective.text).join(Module).where(Module.course_id == course_id))).all())
-    existing_assessments = set((await db.scalars(select(Assessment.title).where(Assessment.course_id == course_id))).all())
+    _, existing, existing_assessments = await _known(course_id, db)
     count = 0; assessment_count=0
     # A plan document is also read as a whole: outcome paragraphs and schedule tables are often split across passages.
     documents={}
@@ -96,18 +86,21 @@ async def extract_course_model(course_id, db):
                 if classify_text(question)[0] is None:pending[question]=None
     model_levels=await _model_levels(course_id,list(pending))
 
+    # The model call takes seconds. Another extraction of this course (two uploads that finish together, or an audit start)
+    # may have written meanwhile; two of them once saved every exam question twice. Take the write lock on the course, read
+    # again and add only what is still missing. The update changes nothing; it locks on SQLite and on PostgreSQL alike.
+    await db.execute(update(Course).where(Course.id == course_id).values(updated_at=Course.updated_at))
+    modules, existing, existing_assessments = await _known(course_id, db)
+    module = next((m for m in modules if m.title == 'Extracted source objectives'),None)
+
     def level_of(text):
         level,verb=classify_text(text)
         return model_levels.get(text,(level,verb)) if level is None else (level,verb)
 
-    if pending:  # the model call took time: drop what another process saved meanwhile (build_lock covers this one only)
-        saved=set((await db.scalars(select(Assessment.title).where(Assessment.course_id == course_id))).all())
-        saved_lines=set((await db.scalars(select(LearningObjective.text).join(Module).where(Module.course_id == course_id))).all())
-        planned=[p for p in planned if (p[3] not in saved_lines if p[0]=='objective' else p[3][0] not in saved)]
-
     for kind, chunk, artifact, payload in planned:
         if kind=='objective':
             line=payload
+            if line in existing or await db.get(LearningObjective,uuid5(NAMESPACE_URL,str(artifact.id)+':'+line)):continue
             if module is None:
                 module=Module(course_id=course_id,title='Extracted source objectives',sequence_number=len(modules)+1,
                     description='Deterministic extraction candidates. Review wording and Bloom levels before relying on audits.')
@@ -118,6 +111,7 @@ async def extract_course_model(course_id, db):
             existing.add(line);count+=1
         else:
             title,questions=payload
+            if title in existing_assessments:continue
             assessment=Assessment(course_id=course_id,title=title,type='assignment',description=chunk.text)
             db.add(assessment);await db.flush()
             for question in questions:
