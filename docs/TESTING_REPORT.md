@@ -455,3 +455,7 @@ Full suite in four parallel parts on Windows, Python 3.13, SQLite, test mode, wi
 ## Update 2026-12-30 (an empty search is "unclear")
 
 Related test files on Windows, Python 3.13, SQLite, test mode: **91 passed** (`test_live_review_covers_every_objective.py`, `test_objective_without_clear_match.py`, `test_live_review_evidence_limit.py`, `test_agents.py`, `test_cross_language.py`, `test_phase1_completion.py`, `test_phase1_governance.py`). After the last change to the choice of passages the first two files were run again: **18 passed**. New: `tests/test_cross_check_unclear_objective.py` (4). Full suite with all changes of 2026-12-30: see the last entry of that date. The offline comparison is in `DEVELOPMENT_PROGRESS.md`.
+
+## Update 2026-12-30 (exam questions are saved once)
+
+Full suite in four parallel parts on Windows, Python 3.13, SQLite, test mode, with the real-model tests and all changes of 2026-12-30: **501 passed, 2 skipped**. New: `tests/test_exam_questions_saved_once.py` (4). These and the 4 tests in `tests/test_cross_check_unclear_objective.py` fail when the fixes are taken out.

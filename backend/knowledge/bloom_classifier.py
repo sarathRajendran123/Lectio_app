@@ -234,7 +234,8 @@ def classify_many_with_llm(texts: list, llm=None) -> dict:
     if llm is None:
         from config import settings
         from llm.openrouter import OpenRouterChat
-        llm = OpenRouterChat(temperature=0.0, max_tokens=min(1500, 60 + 40 * len(texts)), prompt_version=LLM_PROMPT_VERSION)
+        # The fixed part leaves room for one item: with 100 tokens in total, live replies were cut off.
+        llm = OpenRouterChat(temperature=0.0, max_tokens=min(1900, 400 + 40 * len(texts)), prompt_version=LLM_PROMPT_VERSION)
     listing = "\n".join(f"{i + 1}. {' '.join(t.split())[:400]}" for i, t in enumerate(texts))
     try:
         response = llm.invoke([SystemMessage(content=_LLM_SYSTEM), HumanMessage(content=listing)])

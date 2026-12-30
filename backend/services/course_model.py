@@ -7,13 +7,27 @@ evidence being audited; outcomes are only taken from them when the author states
 explicitly ("Students will be able to ..."). Anything that would have to be inferred
 from delivery content is proposed for approval instead (see services/auto_build.py).
 """
+import asyncio
 import re
 from uuid import UUID, uuid5, NAMESPACE_URL
+from weakref import WeakValueDictionary
 from sqlalchemy import func, select
 from db.models.artifact import CourseArtifact, Chunk
 from db.models.course import Module, Week, Topic, LearningObjective, Assessment, AssessmentQuestion
 from db.models.source_link import AssessmentSource
 from knowledge.bloom_classifier import classify_text
+
+_BUILD_LOCKS = WeakValueDictionary()
+
+
+def build_lock(course_id) -> asyncio.Lock:
+    """One structure build per course at a time. Hold it until the build is COMMITTED: a second build that starts
+    during the first one's model call sees no assessments yet and saves every exam question again."""
+    lock = _BUILD_LOCKS.get(str(course_id))
+    if lock is None:
+        lock = _BUILD_LOCKS[str(course_id)] = asyncio.Lock()
+    return lock
+
 
 async def _model_levels(course_id, texts) -> dict:
     """Model fallback for objectives and questions the verb rules could not classify: one bounded call,
@@ -85,6 +99,11 @@ async def extract_course_model(course_id, db):
     def level_of(text):
         level,verb=classify_text(text)
         return model_levels.get(text,(level,verb)) if level is None else (level,verb)
+
+    if pending:  # the model call took time: drop what another process saved meanwhile (build_lock covers this one only)
+        saved=set((await db.scalars(select(Assessment.title).where(Assessment.course_id == course_id))).all())
+        saved_lines=set((await db.scalars(select(LearningObjective.text).join(Module).where(Module.course_id == course_id))).all())
+        planned=[p for p in planned if (p[3] not in saved_lines if p[0]=='objective' else p[3][0] not in saved)]
 
     for kind, chunk, artifact, payload in planned:
         if kind=='objective':

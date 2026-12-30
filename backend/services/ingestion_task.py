@@ -66,8 +66,10 @@ async def _run_ingestion_pipeline(
         # ingested successfully and must stay 'done' regardless.
         try:
             from services.auto_build import maybe_auto_extract
-            await maybe_auto_extract(course_id, db)
-            await db.commit()
+            from services.course_model import build_lock
+            async with build_lock(course_id):
+                await maybe_auto_extract(course_id, db)
+                await db.commit()
         except Exception:
             await db.rollback()
             logger.exception(f"[BG] auto_build step failed for course {course_id} (artifact {artifact_id} still ingested OK)")

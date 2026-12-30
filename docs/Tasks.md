@@ -41,6 +41,7 @@ Status: Done, In progress, Open. Update this file with every change (see `Rules.
 | Docs | PRD, Architecture, Design, Rules, Memory, Tasks, roadmap, progress, security checklist, testing report, schema, release checklist |
 | Audit | The model review searches every objective it is shown, not only the first three; model findings on a course without planted gaps went from 16 to 11 in one live run each (2026-12-30) |
 | Audit | An objective without a clear search match is shown with its closest passages as "unclear, please check" instead of 0.0; checked offline on three generated courses and in one live run on two of them (2026-12-30) |
+| Course setup | Exam questions are saved once when several uploads finish close together (2026-12-30) |
 
 ## Open
 | Priority | Task | Notes |
